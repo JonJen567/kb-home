@@ -1,0 +1,19 @@
+*.exe
+/release
+# Never publish this: the key that signs updates.
+update-key.private
+# What KB.Home keeps beside itself.
+apps.txt
+games.txt
+look.json
+looks/
+lights.json
+ps5
+icons/
+backup/
+update/
+*-off
+sounds-on
+windows-*
+error.log
+crashes.log

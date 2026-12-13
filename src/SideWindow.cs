@@ -1,0 +1,357 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+// A see-through window that covers one screen and stays behind every other window.
+class DesktopWindow : Window
+{
+    protected IntPtr Handle, Desktop;
+    Grid root;
+    protected Grid Root { get { return root; } }
+    protected Grid Frame;        // around the root, when that is drawn smaller to fit a low screen
+    protected double Fit = 1;
+    protected readonly Rectangle Wash = new Rectangle { Fill = Ui.Wash, IsHitTestVisible = false };   // the theme's colour over the wallpaper
+
+    protected DesktopWindow(Rect area)
+    {
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = area.Left; Top = area.Top; Width = area.Width; Height = area.Height;
+        Background = Brushes.Transparent;   // the wallpaper shows through
+        UseLayoutRounding = true;   // whole pixels, so pictures and lines stay sharp
+        FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI");
+        Foreground = Brushes.White;
+        // A click beside a text field ends the writing.
+        PreviewMouseDown += delegate { var field = Keyboard.FocusedElement as TextBox; if (field != null && !field.IsMouseOver) Focus(); };
+    }
+
+    // The root element, with a shade so text stays readable on any wallpaper.
+    protected Grid MakeRoot()
+    {
+        root = new Grid { Width = Width, Height = Height, Background = Brushes.Transparent };
+        var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(120, 0, 0, 0), 0));
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(70, 0, 0, 0), 0.35));
+        shade.GradientStops.Add(new GradientStop(Color.FromArgb(185, 0, 0, 0), 1));
+        root.Children.Add(new Rectangle { Fill = shade });
+        return root;
+    }
+
+    // Puts the window exactly over this part of the desktop.
+    public void Cover(Rect area)
+    {
+        if (Left != area.Left) Left = area.Left;
+        if (Top != area.Top) Top = area.Top;
+        if (Width != area.Width) Width = area.Width;
+        if (Height != area.Height) Height = area.Height;
+        root.Width = area.Width / Fit; root.Height = area.Height / Fit;
+        if (Frame != null) { Frame.Width = area.Width; Frame.Height = area.Height; }
+    }
+
+    protected void Every(double seconds, Action run)
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
+        timer.Tick += delegate { run(); };
+        Closed += delegate { timer.Stop(); };
+        timer.Start();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        var helper = new WindowInteropHelper(this);
+        Handle = helper.Handle;
+        // Owned by the desktop, so "Show desktop" does not hide it.
+        Desktop = helper.Owner = Native.FindWindow("Progman", null);
+        HwndSource source = HwndSource.FromHwnd(Handle);
+        source.AddHook(Hook);
+        source.CompositionTarget.BackgroundColor = Colors.Transparent;
+        var all = new Native.RECT { left = -1, top = -1, right = -1, bottom = -1 };
+        Native.DwmExtendFrameIntoClientArea(Handle, ref all);
+        int square = 1, none = unchecked((int)0xFFFFFFFE);
+        Native.DwmSetWindowAttribute(Handle, 33, ref square, 4);   // square corners
+        Native.DwmSetWindowAttribute(Handle, 34, ref none, 4);     // no border line
+    }
+
+    static IntPtr Hook(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
+    {
+        if (msg == 0x0046)   // WM_WINDOWPOSCHANGING: stay behind every other window
+        {
+            var pos = (Native.WINDOWPOS)Marshal.PtrToStructure(l, typeof(Native.WINDOWPOS));
+            pos.after = new IntPtr(1); pos.flags &= ~4u;
+            Marshal.StructureToPtr(pos, l, false);
+        }
+        return IntPtr.Zero;
+    }
+}
+
+// A bar that can be dragged to set a level from 0 to 1. Without an action it only shows one, and is thinner.
+class Level : Grid
+{
+    readonly Border fill, handle = new Border { Width = 6, Height = 16, CornerRadius = new CornerRadius(3), Background = Brushes.White, HorizontalAlignment = HorizontalAlignment.Left };
+    readonly bool thin;
+    double level;
+    DateTime sent;
+    public bool Dragging;
+
+    public Level(double width, Action<double> set)
+    {
+        thin = set == null;
+        double tall = thin ? 8 : 26;
+        var round = new CornerRadius(thin ? 4 : 9);
+        Width = width; Height = thin ? 34 : 40; Background = Brushes.Transparent;
+        Children.Add(new Border { Background = thin ? Ui.Fill(40) : Ui.Groove, BorderBrush = Ui.Edge, BorderThickness = new Thickness(thin ? 0 : 1), CornerRadius = round, Height = tall });
+        fill = new Border { CornerRadius = round, Height = tall, HorizontalAlignment = HorizontalAlignment.Left };
+        Children.Add(fill);
+        if (!thin) Children.Add(handle);
+        Colour();
+        if (set == null) return;
+        Cursor = Cursors.Hand;
+        MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { Dragging = true; CaptureMouse(); Value = e.GetPosition(this).X / Width; };
+        MouseMove += delegate(object s, MouseEventArgs e)
+        {
+            if (!Dragging) return;
+            Value = e.GetPosition(this).X / Width;
+            if ((DateTime.Now - sent).TotalMilliseconds < 120) return;
+            sent = DateTime.Now; set(level);
+        };
+        MouseLeftButtonUp += delegate { if (!Dragging) return; Dragging = false; ReleaseMouseCapture(); set(level); };
+        LostMouseCapture += delegate { Dragging = false; };
+    }
+
+    // Takes the room's colour.
+    public void Colour()
+    {
+        Color c = Ui.Room;
+        fill.Background = thin ? (Brush)Ui.Accent : new LinearGradientBrush(Color.FromArgb(90, c.R, c.G, c.B), c, 0);
+    }
+
+    public double Value
+    {
+        set
+        {
+            level = Math.Max(0, Math.Min(1, value));
+            fill.Width = thin ? level * Width : Math.Max(18, level * Width);
+            handle.Margin = new Thickness(fill.Width - 11, 0, 0, 0);
+        }
+    }
+}
+
+// How much of something is in use, as a ring with the number inside.
+class Dial : FrameworkElement
+{
+    static readonly Typeface face = new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+    double level = -1;
+
+    public Dial(double size) { Width = Height = size; }
+
+    public double Value { set { if (Math.Round(value * 100) == Math.Round(level * 100)) return; level = value; InvalidateVisual(); } }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        double thick = 9, r = (Width - thick) / 2;
+        var middle = new Point(Width / 2, Width / 2);
+        dc.DrawEllipse(null, new Pen(Ui.Fill(34), thick), middle, r, r);
+        if (level > 0.004)
+        {
+            double turn = 2 * Math.PI * Math.Min(0.9999, level);
+            var line = new StreamGeometry();
+            using (StreamGeometryContext g = line.Open())
+            {
+                g.BeginFigure(new Point(middle.X, middle.Y - r), false, false);
+                g.ArcTo(new Point(middle.X + r * Math.Sin(turn), middle.Y - r * Math.Cos(turn)), new Size(r, r), 0, level > 0.5, SweepDirection.Clockwise, true, false);
+            }
+            dc.DrawGeometry(null, new Pen(Ui.Accent, thick) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, line);
+        }
+        var text = new FormattedText(level < 0 ? "\u2013" : Math.Round(level * 100) + "%", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, 28 * Width / 104, Ui.Fore);
+        dc.DrawText(text, new Point(middle.X - text.Width / 2, middle.Y - text.Height / 2));
+    }
+}
+
+// An extra screen: a board with widgets on the wallpaper, in the light of the room. Each extra screen has its own widgets.
+class SideWindow : DesktopWindow
+{
+    readonly Lights lights;
+    readonly GradientStop roomGlow = new GradientStop(Colors.Transparent, 0), roomEdge = new GradientStop(Colors.Transparent, 1);
+    readonly HomeWindow home;
+    public readonly Board Board;
+
+    public SideWindow(Rect area, HomeWindow owner, int number) : base(area)
+    {
+        home = owner; lights = home.Lights;
+        Title = "KB.Home screen " + (number + 2);
+        Grid root = MakeRoot();
+        root.Children.Add(Wash);
+        var light = new RadialGradientBrush { Center = new Point(0.1, 0), GradientOrigin = new Point(0.1, 0), RadiusX = 0.75, RadiusY = 0.9 };
+        light.GradientStops.Add(roomGlow); light.GradientStops.Add(roomEdge);
+        root.Children.Add(new Rectangle { Fill = light });
+        Message.IsHitTestVisible = false;   // plain text must not catch clicks meant for what is behind it
+        Board = new Board(home, Surface(number));
+        root.Children.Add(Board);
+        root.Children.Add(Message);
+        Content = root;
+        PlaceBoard(area);
+
+        var click = new ContextMenu();
+        HomeWindow.AddItem(click, "Edit widgets", delegate { Board.Editing = true; });
+        HomeWindow.AddItem(click, "Open menu", delegate { home.OpenMenu(); });
+        ContextMenu = click;
+
+        lights.Changed += Shine;
+        Closed += delegate { lights.Changed -= Shine; Board.Close(); };
+        Shine();
+    }
+
+    // Where the widgets of an extra screen are kept, counted from 0.
+    public static string Surface(int number) { return number == 0 ? "side" : "side" + (number + 1); }
+
+    // A screen of 1920 x 1080 gets 12 by 5 cells at their own size. Others get as many as fit.
+    void PlaceBoard(Rect area)
+    {
+        double wanted = Math.Max(0.8, Math.Min(area.Width / 1920, area.Height / 1080)) * Look.Size, edge = Math.Min(80, area.Width * 0.042);
+        Board.Fill(area.Width - 2 * edge, area.Height - 100, wanted);
+        Board.Margin = new Thickness(edge, (area.Height - Board.Height * Board.Scale) * 0.35, 0, 0);
+    }
+    public void Arrange() { PlaceBoard(new Rect(Left, Top, Width, Height)); Shine(); }
+    public void Move(Rect area) { bool same = area.Width == Width && area.Height == Height; Cover(area); if (!same) PlaceBoard(area); }
+
+    // What the home screen reports, also readable while the main monitor shows the console.
+    public readonly TextBlock Message = new TextBlock { FontSize = 22, MaxWidth = 1000, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 22, 80, 0) };
+
+    void Shine()
+    {
+        Color c = Ui.Room;
+        bool shining = Look.Accent != null || lights.Online && lights.Power;
+        roomGlow.Color = Color.FromArgb((byte)(shining ? 70 : 0), c.R, c.G, c.B); roomEdge.Color = Color.FromArgb(0, c.R, c.G, c.B);
+        Board.Recolour();
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        Board.Running = true;
+    }
+}
+
+// Windows' main volume, for the menu. The second screen uses MediaVolume.
+static class Volume
+{
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator { }
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IEnumerator { void EnumAudioEndpoints(); void GetDefaultAudioEndpoint(int flow, int role, out IDevice device); }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDevice { void Activate([MarshalAs(UnmanagedType.LPStruct)] Guid iid, int context, IntPtr options, [MarshalAs(UnmanagedType.IUnknown)] out object result); }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IVolume
+    {
+        void RegisterControlChangeNotify(); void UnregisterControlChangeNotify(); void GetChannelCount(); void SetMasterVolumeLevel();
+        void SetMasterVolumeLevelScalar(float level, [MarshalAs(UnmanagedType.LPStruct)] Guid context);
+        void GetMasterVolumeLevel();
+        void GetMasterVolumeLevelScalar(out float level);
+        void SetChannelVolumeLevel(); void SetChannelVolumeLevelScalar(); void GetChannelVolumeLevel(); void GetChannelVolumeLevelScalar();
+        void SetMute([MarshalAs(UnmanagedType.Bool)] bool mute, [MarshalAs(UnmanagedType.LPStruct)] Guid context);
+        void GetMute([MarshalAs(UnmanagedType.Bool)] out bool mute);
+    }
+
+    // Looked up each time, because the speaker in use can change or be unplugged. Everything is let go of at once,
+    // so nothing keeps pointing at a device that is gone.
+    static void Use(Action<IVolume> action)
+    {
+        object all = null, result = null; IDevice device = null;
+        try
+        {
+            all = new Enumerator();
+            ((IEnumerator)all).GetDefaultAudioEndpoint(0, 1, out device);
+            device.Activate(typeof(IVolume).GUID, 23, IntPtr.Zero, out result);
+            action((IVolume)result);
+        }
+        catch (Exception) { }   // no speaker connected
+        finally
+        {
+            if (result != null) Marshal.ReleaseComObject(result);
+            if (device != null) Marshal.ReleaseComObject(device);
+            if (all != null) Marshal.ReleaseComObject(all);
+        }
+    }
+
+    public static float Get()
+    {
+        float level = 0;
+        Use(v => v.GetMasterVolumeLevelScalar(out level));
+        return level;
+    }
+
+    public static bool Muted
+    {
+        get { bool muted = false; Use(v => v.GetMute(out muted)); return muted; }
+        set { Use(v => v.SetMute(value, Guid.Empty)); }
+    }
+
+    public static void Set(float level)
+    {
+        Use(v => v.SetMasterVolumeLevelScalar(level, Guid.Empty));
+    }
+}
+
+// Processor, graphics card and memory use, in percent. -1 means unknown.
+class Load
+{
+    public double Cpu = -1, Gpu = -1, Memory = -1;
+    public uint GpuHeat;
+    public double TotalGb;
+
+    [StructLayout(LayoutKind.Sequential)]
+    class MemoryStatus { public int size = 64; public int percent; public ulong a, b, c, d, e, f, g; }
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MemoryStatus m);
+    [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out ulong rates);
+    [DllImport("nvml.dll")] static extern int nvmlDeviceGetTemperature(IntPtr device, int sensor, out uint degrees);
+
+    static long lastIdle, lastTotal;
+    static Load last;
+    static DateTime read;
+
+    public static bool HasGpu { get { Read(); return !noGpu; } }
+    static IntPtr gpu;
+    static bool noGpu;
+
+    public static Load Read()
+    {
+        // Several widgets ask for this at the same moment.
+        if (last != null && (DateTime.Now - read).TotalSeconds < 1.5) return last;
+        var now = last = new Load();
+        read = DateTime.Now;
+        long idle, kernel, user;
+        GetSystemTimes(out idle, out kernel, out user);   // kernel time includes idle time
+        long total = kernel + user;
+        if (lastTotal != 0 && total > lastTotal) now.Cpu = 100.0 * (1 - (idle - lastIdle) / (double)(total - lastTotal));
+        lastIdle = idle; lastTotal = total;
+
+        var memory = new MemoryStatus();
+        if (GlobalMemoryStatusEx(memory)) { now.Memory = memory.percent; now.TotalGb = memory.a / 1073741824.0; }
+
+        if (noGpu) return now;
+        try
+        {
+            if (gpu == IntPtr.Zero && (nvmlInit_v2() != 0 || nvmlDeviceGetHandleByIndex_v2(0, out gpu) != 0)) { noGpu = true; return now; }
+            ulong rates;
+            if (nvmlDeviceGetUtilizationRates(gpu, out rates) == 0) now.Gpu = (uint)rates;
+            nvmlDeviceGetTemperature(gpu, 0, out now.GpuHeat);
+        }
+        catch (DllNotFoundException) { noGpu = true; }   // not an NVIDIA card
+        return now;
+    }
+}

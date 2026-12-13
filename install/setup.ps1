@@ -1,0 +1,97 @@
+# Installs KB.Home for the person signed in. Settings from before are kept. No administrator rights are needed.
+# With -Update and a version, KB.Home runs this itself to replace its files, and gets the old ones back if that goes wrong.
+# The other parameters are for testing: other folders, no question, and nothing started or changed in Windows.
+param(
+    [string]$Target = (Join-Path $env:LOCALAPPDATA 'KB.Home'),
+    [string]$Startup = [Environment]::GetFolderPath('Startup'),
+    [string]$Programs = [Environment]::GetFolderPath('Programs'),
+    [ValidateSet('ask', 'yes', 'no')][string]$Wallpaper = 'ask',
+    [string]$Update,
+    [switch]$FilesOnly
+)
+$ErrorActionPreference = 'Stop'
+trap { Write-Host "`nInstallation stopped: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+$exe = Join-Path $Target 'KB.Home.exe'
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KB.Home'
+$files = @(Get-ChildItem $PSScriptRoot -Recurse -File | ForEach-Object { $_.FullName.Substring($PSScriptRoot.Length + 1) })
+
+# All copies: only one can run at a time, wherever it lies. Closing it this way brings the taskbar back.
+function Stop-Home {
+    $quit = $null
+    if ([Threading.EventWaitHandle]::TryOpenExisting('KB.Home.Quit', [ref]$quit)) { [void]$quit.Set(); $quit.Dispose() }
+    foreach ($round in 1..40) { if (-not (Get-Process KB.Home -ErrorAction SilentlyContinue)) { return }; Start-Sleep -Milliseconds 250 }
+    foreach ($round in 1..5) { $open = Get-Process KB.Home -ErrorAction SilentlyContinue; if (-not $open) { return }; $open | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 1 }   # the second copy would start the first again
+    throw 'KB.Home is still running. Close it and try again.'
+}
+function Copy-App { foreach ($file in $files) { New-Item -ItemType Directory -Force (Split-Path "$Target\$file") | Out-Null; Copy-Item "$PSScriptRoot\$file" "$Target\$file" -Force } }
+function Set-About {
+    [IO.File]::WriteAllLines("$Target\files.txt", [string[]]($files + 'files.txt'))   # what uninstall.ps1 takes away
+    if ($FilesOnly) { return }
+    New-Item $entry -Force | Out-Null
+    $about = @{ DisplayName = 'KB.Home'; DisplayVersion = (Get-Item $exe).VersionInfo.ProductVersion; Publisher = 'KB.Home'; DisplayIcon = $exe; InstallLocation = $Target
+        UninstallString = "`"$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"$Target\uninstall.ps1`"" }
+    foreach ($name in $about.Keys) { Set-ItemProperty $entry $name $about[$name] }
+    foreach ($name in 'NoModify', 'NoRepair') { Set-ItemProperty $entry $name 1 -Type DWord }
+}
+
+if ($Update) {
+    $work = Join-Path $Target 'update'
+    $old = Join-Path $work 'old'
+    $had = @()
+    try {
+        Set-Location $Target
+        Stop-Home
+        foreach ($file in $files) {
+            if (-not (Test-Path "$Target\$file")) { continue }
+            New-Item -ItemType Directory -Force (Split-Path "$old\$file") | Out-Null
+            Copy-Item "$Target\$file" "$old\$file"
+            $had += $file
+        }
+        Copy-App
+        $now = (Get-Item $exe).VersionInfo.ProductVersion
+        if ($now -ne $Update) { throw "The download held version $now instead of $Update." }
+        $home1 = Start-Process $exe -PassThru
+        if ($home1.WaitForExit(10000)) { throw 'The new version did not start.' }
+        Set-About
+        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    } catch {
+        $why = $_.Exception.Message
+        try { Stop-Home } catch { }
+        foreach ($file in $files) { if ($had -notcontains $file) { Remove-Item "$Target\$file" -ErrorAction SilentlyContinue } }
+        foreach ($file in $had) { Copy-Item "$old\$file" "$Target\$file" -Force -ErrorAction SilentlyContinue }
+        Set-Content "$work\error.txt" $why -Encoding UTF8
+        Start-Process $exe
+    }
+    return
+}
+
+if (-not [Environment]::Is64BitOperatingSystem) { throw 'This needs 64-bit Windows.' }
+if ([Environment]::OSVersion.Version.Build -lt 22000) { throw 'This needs Windows 11.' }
+$first = -not (Test-Path "$Target\backup\screens.txt")
+if ($first -and $Wallpaper -eq 'ask') {
+    Write-Host 'KB.Home takes the place of your desktop icons and taskbar. Removing it puts everything back.'
+    $Wallpaper = if ((Read-Host 'Use its dark wallpaper too? (Y/N)') -match '^\s*[yj]') { 'yes' } else { 'no' }
+}
+
+if (-not $FilesOnly) { Stop-Home }
+Write-Host 'Copying files...'
+New-Item -ItemType Directory -Force $Target | Out-Null
+Copy-App
+foreach ($file in $files) { Unblock-File "$Target\$file" }   # Windows marks files from the internet, and would ask about each program
+Set-About
+$shell = New-Object -ComObject WScript.Shell
+foreach ($place in $Programs, $Startup) {
+    $link = $shell.CreateShortcut("$place\KB.Home.lnk")
+    $link.TargetPath = $exe; $link.WorkingDirectory = $Target; $link.Description = 'KB.Home'
+    $link.Save()
+}
+if ($FilesOnly) { Write-Host "Files are in $Target"; return }
+
+Write-Host 'Starting...'
+if ($first) {
+    $apply = Start-Process $exe $(if ($Wallpaper -eq 'yes') { '--apply' } else { '--apply keep' }) -Wait -PassThru   # keeps a copy of the old wallpaper first
+    if ($apply.ExitCode -ne 0) { throw "The home screen could not be set up. See $Target\error.log" }
+}
+Start-Process $exe
+Write-Host "`nDone. KB.Home starts by itself with Windows. Ctrl+Alt+M opens its control menu." -ForegroundColor Green
+Write-Host 'Remove it under Settings > Apps.'
