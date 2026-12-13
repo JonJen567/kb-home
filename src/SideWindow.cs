@@ -27,7 +27,7 @@ class DesktopWindow : Window
         Left = area.Left; Top = area.Top; Width = area.Width; Height = area.Height;
         Background = Brushes.Transparent;   // the wallpaper shows through
         UseLayoutRounding = true;   // whole pixels, so pictures and lines stay sharp
-        FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI");
+        Fonts.Wear(this);
         Foreground = Brushes.White;
         // A click beside a text field ends the writing.
         PreviewMouseDown += delegate { var field = Keyboard.FocusedElement as TextBox; if (field != null && !field.IsMouseOver) Focus(); };
@@ -148,10 +148,15 @@ class Level : Grid
 // How much of something is in use, as a ring with the number inside.
 class Dial : FrameworkElement
 {
-    static readonly Typeface face = new Typeface(new FontFamily("Segoe UI Variable Display, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
     double level = -1;
 
-    public Dial(double size) { Width = Height = size; }
+    public Dial(double size)
+    {
+        Width = Height = size;
+        Action again = InvalidateVisual;   // another font
+        Loaded += delegate { Look.Changed -= again; Look.Changed += again; };
+        Unloaded += delegate { Look.Changed -= again; };
+    }
 
     public double Value { set { if (Math.Round(value * 100) == Math.Round(level * 100)) return; level = value; InvalidateVisual(); } }
 
@@ -171,7 +176,7 @@ class Dial : FrameworkElement
             }
             dc.DrawGeometry(null, new Pen(Ui.Accent, thick) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, line);
         }
-        var text = new FormattedText(level < 0 ? "\u2013" : Math.Round(level * 100) + "%", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, 28 * Width / 104, Ui.Fore);
+        var text = new FormattedText(level < 0 ? "\u2013" : Math.Round(level * 100) + "%", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(Fonts.Text, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 28 * Width / 104, Ui.Fore);
         dc.DrawText(text, new Point(middle.X - text.Width / 2, middle.Y - text.Height / 2));
     }
 }

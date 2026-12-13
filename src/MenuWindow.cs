@@ -28,11 +28,14 @@ class Option
     public Func<string, FrameworkElement> Draw;
     public Func<string> Shown;   // what decides how the pictures look; they are drawn again when it changes
     public Action<string> Pick;
+    public Func<string, FontFamily> Face;   // the font each name is written in
+    public Func<string, bool> Has;   // when more than one can be chosen: which of them are
     public int Across, At;       // how many beside each other, and the one the arrows are on
     public string Head;     // begins a new group with this heading; an empty one has no text
 }
 
-// The control menu: opens on top of everything, for the whole setup.
+// The control menu: opens on top of everything, for the whole setup. The same window is the guide that shows the first time
+// KB.Home starts: there it has a few steps after each other instead of the sections.
 class MenuWindow : Window
 {
     readonly HomeWindow home;
@@ -48,30 +51,44 @@ class MenuWindow : Window
     int section, row;
     string armed;   // the power action that asks for a second press
     public IntPtr Handle;
-    const string LookHint = "Arrows to look around    Enter to use it    Ctrl+Z to go back    Esc to close";
-    const string Hint = "Up and down to choose    Left and right to change    Enter to select    Esc to close";
+    readonly string LookHint = "Arrows to look around    Enter to use it    Ctrl+Z to go back    Esc to close";
+    readonly string Hint = "Up and down to choose    Left and right to change    Enter to select    Esc to close";
+    readonly bool guide;
+    readonly StackPanel steps = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };   // the buttons of the guide
 
     static readonly string[,] Colors = { { "#ff9d4d", "Warm" }, { "#ffffff", "White" }, { "#ff3b30", "Red" }, { "#ff3ba7", "Pink" }, { "#a64dff", "Purple" }, { "#2f6bff", "Blue" }, { "#1fd6ff", "Cyan" }, { "#2fe06a", "Green" } };
 
-    public MenuWindow(HomeWindow owner)
+    public MenuWindow(HomeWindow owner, bool first = false)
     {
-        home = owner;
-        Title = "KB.Home menu";
+        home = owner; guide = first;
+        Title = guide ? "Welcome to KB.Home" : "KB.Home menu";
+        if (guide) hint.VerticalAlignment = VerticalAlignment.Center;
+        if (guide) LookHint = Hint = "Arrows to look around    Enter to choose    Tab for the next step    Esc to skip";
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false; Topmost = true; Width = Wide; Height = High;
+        ShowInTaskbar = false; Topmost = !guide; Width = Wide; Height = High;
         WindowStartupLocation = WindowStartupLocation.Manual; UseLayoutRounding = true;
-        FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"); Foreground = Ui.Fore;
+        Fonts.Wear(this); Foreground = Ui.Fore;
 
         Sections();
 
         var body = new DockPanel();
-        DockPanel.SetDock(hint, Dock.Bottom); DockPanel.SetDock(tabs, Dock.Left);
+        var under = new Grid();
+        under.Children.Add(hint); under.Children.Add(steps);
+        DockPanel.SetDock(under, Dock.Bottom); DockPanel.SetDock(tabs, Dock.Left);
         scroll.Content = rows;
-        body.Children.Add(hint); body.Children.Add(tabs); body.Children.Add(scroll);
+        body.Children.Add(under); body.Children.Add(tabs); body.Children.Add(scroll);
         Content = Ui.Round(new Border { Padding = new Thickness(32), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = body }, 36);
 
         PreviewKeyDown += OnKey;
-        Deactivated += delegate { Hide(); };
+        if (guide)
+        {
+            // The pictures of the apps may still be on their way.
+            var look = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            look.Tick += delegate { Update(); };
+            look.Start();
+            Closed += delegate { look.Stop(); };
+        }
+        else Deactivated += delegate { Hide(); };
         Action live = delegate { if (IsVisible) Update(); };
         home.Lights.Changed += live; home.Music.Changed += live;
         Look.Changed += delegate { if (IsVisible) Place(); };
@@ -83,8 +100,17 @@ class MenuWindow : Window
     {
         sections.Clear();
         Action<string, string, Func<List<Option>>> add = (name, glyph, make) => sections.Add(Tuple.Create(name, glyph, make));
+        if (guide)
+        {
+            add("Layout", "\uE80F", () => new List<Option> { Under("How should it look? You can change everything later.", Layouts()) });
+            add("Theme", "\uE790", () => new List<Option> { Under("Which colours do you like?", Themes()) });
+            add("Your apps", "\uE71D", () => new List<Option> { Under("Which apps do you want in the row? Pick as many as you like.", RowApps()) });
+            add("Ready", "\uE73E", LastSteps);
+            return;
+        }
         if (home.Lights.Installed) add("Lights", "\uE706", LightOptions);
         add("Look", "\uE790", LookOptions);
+        add("Text", "\uE8D2", TextOptions);
         add("Home screen", "\uE80F", HomeOptions);
         add("Widgets", "\uE74C", WidgetOptions);
         if (Wallpapers.Installed) add("Wallpaper", "\uE771", WallpaperOptions);
@@ -121,14 +147,22 @@ class MenuWindow : Window
     public void Select(int index)
     {
         section = (index + sections.Count) % sections.Count; row = 0; armed = null;
-        tabs.Children.Clear();
+        tabs.Children.Clear(); steps.Children.Clear();
+        if (guide)
+        {
+            TextBlock welcome = Ui.Bold("Welcome", 28), count = Ui.Text("Step " + (section + 1) + " of " + sections.Count, 15, Ui.Soft);
+            welcome.Margin = new Thickness(16, 0, 0, 2); count.Margin = new Thickness(16, 0, 0, 18);
+            tabs.Children.Add(welcome); tabs.Children.Add(count);
+            if (section > 0) steps.Children.Add(TrayWindow.Chip("", "Back", false, delegate { Turn(-1); }));
+            steps.Children.Add(TrayWindow.Chip("", section == sections.Count - 1 ? "Done" : "Next", true, delegate { Turn(1); }));
+        }
         for (int i = 0; i < sections.Count; i++)
         {
             int target = i;
             var line = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             line.Children.Add(new TextBlock { Text = sections[i].Item2, FontFamily = Ui.Icons, FontSize = 20, Width = 38, VerticalAlignment = VerticalAlignment.Center, Foreground = i == section ? Ui.Accent : Ui.Soft });
             line.Children.Add(new TextBlock { Text = sections[i].Item1, FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = i == section ? Ui.Fore : Ui.Soft, VerticalAlignment = VerticalAlignment.Center });
-            var tab = new Border { Width = 220, Height = 52, Padding = new Thickness(16, 0, 8, 0), Margin = new Thickness(0, 0, 0, 6), Background = Ui.Fill((byte)(i == section ? 38 : 1)), Cursor = Cursors.Hand, Child = line };
+            var tab = new Border { Width = 220, Height = 49, Padding = new Thickness(16, 0, 8, 0), Margin = new Thickness(0, 0, 0, 5), Background = Ui.Fill((byte)(i == section ? 38 : 1)), Cursor = Cursors.Hand, Child = line };
             System.Windows.Automation.AutomationProperties.SetName(tab, sections[i].Item1);
             tab.MouseLeftButtonUp += delegate { Select(target); };
             tabs.Children.Add(Ui.Round(tab, 14));
@@ -204,11 +238,12 @@ class MenuWindow : Window
             int n = i;
             string what = o.Samples[i];
             var face = new Border { HorizontalAlignment = HorizontalAlignment.Center };
-            var name = new TextBlock { Text = what, FontSize = 14, TextAlignment = TextAlignment.Center, Margin = new Thickness(0, 4, 0, 0) };
+            var name = new TextBlock { Text = what, FontSize = 14, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) };
             var stack = new StackPanel(); stack.Children.Add(face); stack.Children.Add(name);
             var cell = new Border { Padding = new Thickness(4, 5, 4, 3), BorderThickness = new Thickness(2), Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = stack };
             Ui.Round(cell, 14);
             System.Windows.Automation.AutomationProperties.SetName(cell, what);
+            if (o.Has != null) cell.ToolTip = what;   // the names of apps can be long
             cell.MouseMove += delegate { if (row == index && o.At == n) return; row = index; o.At = n; Mark(); };
             cell.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; row = index; o.At = n; Mark(); Press(); };
             cells[o].Add(cell); faces.Add(face); names.Add(name); all.Children.Add(cell);
@@ -217,10 +252,14 @@ class MenuWindow : Window
         refresh.Add(delegate
         {
             string now = o.Shown(), used = o.Value();
-            if (now != drawn) { drawn = now; for (int i = 0; i < faces.Count; i++) faces[i].Child = o.Draw(o.Samples[i]); }
+            if (now != drawn)
+            {
+                drawn = now;
+                for (int i = 0; i < faces.Count; i++) { faces[i].Child = o.Draw(o.Samples[i]); if (o.Face != null) names[i].FontFamily = o.Face(o.Samples[i]); }
+            }
             for (int i = 0; i < names.Count; i++)
             {
-                bool on = o.Samples[i] == used;
+                bool on = o.Has != null ? o.Has(o.Samples[i]) : o.Samples[i] == used;
                 names[i].Text = on ? "\u2713 " + o.Samples[i] : o.Samples[i];
                 names[i].FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal;
                 names[i].Foreground = on ? Ui.Accent : Ui.Fore;
@@ -297,8 +336,14 @@ class MenuWindow : Window
         Try(delegate { if (o.Run != null) o.Run(); else if (o.Change != null) o.Change(1); });
     }
 
-    void Turn(int step) { Sounds.Play("move"); Select(section + step); }
-    void Leave() { Sounds.Play("back"); Hide(); }
+    void Turn(int step)
+    {
+        if (guide && section + step < 0) return;
+        if (guide && section + step >= sections.Count) { Sounds.Play("open"); Finish(); return; }
+        Sounds.Play("move"); Select(section + step);
+    }
+    void Leave() { Sounds.Play("back"); if (guide) Finish(); else Hide(); }
+    void Finish() { Close(); home.GuideDone(); }
 
     void Try(Action run)
     {
@@ -336,7 +381,7 @@ class MenuWindow : Window
         if (p.Confirm) Press();
         if (p.Previous) Turn(-1);
         if (p.Next) Turn(1);
-        if (p.Back || p.Menu) Leave();
+        if (guide && p.Back) Turn(-1); else if (p.Back || p.Menu) Leave();
     }
 
     void Back()
@@ -470,14 +515,12 @@ class MenuWindow : Window
             Choose("Colour over the wallpaper", "tint", "Off", "Light", "Strong"),
             Choose("Other theme at night", "night", new[] { "Off" }.Concat(Look.Themes.Select(t => t.Name)).ToArray()),
             new Option { Name = "The night begins", Value = () => Look.Text("nightFrom") + ":00", Change = step => Look.Set("nightFrom", ((int.Parse(Look.Text("nightFrom")) - 17 + step + 7) % 7 + 17).ToString()) },
-            Under("Text", Choose("Size", "size", "Small", "Normal", "Large", "Extra large")),
-            Choose("Clock", "clockStyle", "As in Windows", "24 hours", "12 hours"),
             Under("Sounds", Heard(Choose("When moving and choosing", "sounds", Sounds.Sets))),
             Heard(Choose("How loud", "volume", Sounds.Volumes))
         };
         // Without KB.Setup there is no room light to follow, and the accent is the theme's or white.
         if (!home.Lights.Installed) { Func<string> shown = list[1].Value; list[1].Value = () => shown() == "Room lights" ? "White" : shown(); }
-        if (home.Lights.Installed) list.Insert(list.FindIndex(o => o.Head == "Text"), Toggle("Same theme in KB.Setup", () => Look.On("together"), on => { Look.Set("together", on); if (on) Do(home.Lights.Wear(true)); }));
+        if (home.Lights.Installed) list.Insert(list.FindIndex(o => o.Head == "Sounds"), Toggle("Same theme in KB.Setup", () => Look.On("together"), on => { Look.Set("together", on); if (on) Do(home.Lights.Wear(true)); }));
         list.AddRange(Ways());
         list.Add(new Option { Head = "Saved looks", Name = "Save how it looks now", Run = delegate { string name = Look.SaveAs(); Rebuild(); hint.Text = "Saved as " + name; } });
         foreach (string one in Look.SavedNames())
@@ -490,26 +533,88 @@ class MenuWindow : Window
         return list;
     }
 
+    bool everyFont;
+    Option FontsFor(string key, string extra, string example, double size)
+    {
+        List<string> names = everyFont ? Fonts.All() : Fonts.Names();
+        if (extra != null) names.Insert(0, extra);
+        if (!names.Contains(Look.Text(key))) names.Add(Look.Text(key));   // one from the long list, or from another PC
+        Func<string, FontFamily> face = name => name == Fonts.Same ? Fonts.Text : Fonts.Family(name);
+        return new Option { Name = key == "font" ? "Font" : "Font of the clock and headings", Samples = names.ToArray(), Across = 5, Value = () => Look.Text(key), Shown = () => key == "font" ? "" : Look.Text("font"), Pick = name => Look.ChooseFont(key, name),
+            Draw = name => new Border { Height = 42, Child = new TextBlock { Text = example, FontFamily = face(name), FontSize = size, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center } } };
+    }
+
+    List<Option> TextOptions()
+    {
+        return new List<Option>
+        {
+            Under("Text", FontsFor("font", null, "Aa Bb", 27)),
+            Under("Clock and headings", FontsFor("clockFont", Fonts.Same, "12:30", 27)),
+            Under("Size", Choose("All text", "size", "Small", "Normal", "Large", "Extra large")),
+            Choose("The clock", "clockSize", "Small", "Normal", "Large"),
+            Choose("Thicker letters", "bold"),
+            Choose("Clock", "clockStyle", "As in Windows", "24 hours", "12 hours"),
+            Under("More fonts", Choose("Layouts bring their own font", "layoutFonts")),
+            new Option { Name = everyFont ? "Show only the best ones" : "Show every font on this PC", Run = delegate { everyFont = !everyFont; row = 0; Rebuild(); scroll.ScrollToTop(); } },
+            new Option { Name = "Open the folder for your own fonts", Run = delegate { Directory.CreateDirectory(Fonts.Folder); Hide(); OpenLink(Fonts.Folder); } },
+            new Option { Name = "Look for new fonts", Run = delegate { Fonts.Forget(); Rebuild(); hint.Text = "Done"; } }
+        };
+    }
+
     Option Themes()
     {
         return new Option { Name = "Theme", Samples = Look.Themes.Select(t => t.Name).ToArray(), Across = 5, Value = () => Look.Text("theme"), Shown = () => Look.Text("accent") + Look.Text("corners") + Ui.Room,
             Draw = name => Sample.OfTheme(name, 118, 66), Pick = name => Look.Set("theme", name) };
     }
 
+    // Every app in the Start menu, with those in the row first.
+    Option RowApps()
+    {
+        var file = new AppList(Path.Combine(home.Folder, "apps.txt"));
+        if (AppEntry.StartMenuApps().Count == 0) AppEntry.ReadStartMenu();
+        var all = AppEntry.StartMenuApps();
+        return new Option { Name = "Apps in the row", Samples = all.Select(a => a.Key).OrderBy(a => file.Has(a) ? 0 : 1).ToArray(), Across = 6, Has = file.Has,
+            Shown = () => Look.Text("corners") + all.Count(a => File.Exists(AppEntry.IconFileOf(a.Value))),
+            Pick = name => { file.Toggle(name); home.ReloadApps(); },
+            Draw = name => AppsWindow.Face(name, AppsWindow.Picture(AppEntry.IconFileOf(all.First(a => a.Key == name).Value)), null, 52) };
+    }
+
+    List<Option> LastSteps()
+    {
+        return new List<Option>
+        {
+            Under("The last choices", Heard(Choose("Sounds when moving and choosing", "sounds", Sounds.Sets))),
+            Toggle("Start with Windows", () => Desktop.Autostart, on => Desktop.Autostart = on),
+            Toggle("Own bar instead of the taskbar", () => home.Bar.Enabled, on => home.Bar.Enabled = on),
+            Toggle("Own app menu on the Windows key", () => home.AppMenu.OnWindowsKey, on => home.AppMenu.OnWindowsKey = on),
+            Under("Good to know", new Option { Name = "The Windows key opens", Value = () => home.AppMenu.OnWindowsKey ? "All your apps" : "Windows' own Start menu" }),
+            new Option { Name = "Ctrl+Alt+M opens", Value = () => "The control menu, with all settings" },
+            new Option { Name = "Options on a controller opens", Value = () => "The control menu too" },
+            new Option { Name = "Games found on this PC", Value = () => home.GameCount.ToString() }
+        };
+    }
+
     // What every picture of a layout hangs on: the colours, and what has been done to the widgets.
-    static string Dress() { return Look.Theme.Name + Look.Text("corners") + Ui.Room + Look.Boards; }
+    static string Dress() { return Look.Theme.Name + Look.Text("corners") + Ui.Room + Look.Boards + Look.On("layoutFonts") + Look.Text("font") + Look.Text("clockFont"); }
+    // The font of the text or the clock after choosing this layout.
+    static FontFamily LayoutFont(string layout, int which)
+    {
+        if (!Look.On("layoutFonts")) return which == 0 ? Fonts.Text : Fonts.Big;
+        string[] f = Look.FontsOf(layout);
+        return Fonts.Family(which == 0 || f[1] == Fonts.Same ? f[0] : f[1]);
+    }
 
     Option Layouts()
     {
         bool more = home.OtherScreens > 0;
-        return new Option { Name = "Ready-made layout", Samples = Look.Layouts.Keys.ToArray(), Across = more ? 3 : 4, Value = () => Look.Layout, Shown = Dress, Pick = name => Look.Set(Look.Layouts[name]),
+        return new Option { Name = "Ready-made layout", Samples = Look.Layouts.Keys.ToArray(), Across = more ? 3 : 4, Value = () => Look.Layout, Shown = Dress, Pick = name => Look.Set(Look.Whole(name)), Face = name => LayoutFont(name, 0),
             Draw = delegate(string name)
             {
-                if (!more) return Sample.OfHome(Look.Layouts[name], home, 152, 85.5);
+                if (!more) return Sample.OfHome(Look.Layouts[name], home, 152, 85.5, LayoutFont(name, 1));
                 var both = new StackPanel { Orientation = Orientation.Horizontal };
-                Sample second = Sample.OfSide(name, home, 78, 43.9);
+                Sample second = Sample.OfSide(name, home, 78, 43.9, LayoutFont(name, 1));
                 second.Margin = new Thickness(5, 0, 0, 0); second.VerticalAlignment = VerticalAlignment.Bottom;
-                both.Children.Add(Sample.OfHome(Look.Layouts[name], home, 112, 63)); both.Children.Add(second);
+                both.Children.Add(Sample.OfHome(Look.Layouts[name], home, 112, 63, LayoutFont(name, 1))); both.Children.Add(second);
                 return both;
             } };
     }
@@ -575,6 +680,7 @@ class MenuWindow : Window
             Toggle("Desktop icons", () => Program.IconsShown(), on => Program.ShowIcons(on)),
             new Option { Head = "", Name = "Edit the game list", Run = delegate { Process.Start("notepad.exe", "\"" + Path.Combine(home.Folder, "games.txt") + "\""); } },
             new Option { Name = "Look for new games and apps", Run = delegate { home.ReloadAll(); hint.Text = "Done"; } },
+            new Option { Name = "Show the welcome guide", Run = delegate { Hide(); home.OpenGuide(); } },
             VersionRow()
         };
     }
@@ -674,6 +780,15 @@ class AppList
             if (line.TrimStart().StartsWith("#")) comments.Add(line);
             else if (line.Contains("|")) Entries.Add(line.Split('|').Select(p => p.Trim()).ToArray());
         }
+    }
+
+    public bool Has(string app) { return Entries.Any(e => e.Length > 1 && string.Equals(e[1], "app:" + app, StringComparison.OrdinalIgnoreCase)); }
+    // Puts an app from the Start menu last in the row, or takes it away.
+    public void Toggle(string app)
+    {
+        if (Has(app)) Entries.RemoveAll(e => e.Length > 1 && string.Equals(e[1], "app:" + app, StringComparison.OrdinalIgnoreCase));
+        else Entries.Add(new[] { FirstRun.Label(app), "app:" + app });
+        Save();
     }
 
     public void Save() { File.WriteAllLines(file, comments.Concat(Entries.Select(e => string.Join(" | ", e)))); }

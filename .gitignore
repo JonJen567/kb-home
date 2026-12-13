@@ -3,6 +3,7 @@
 # Never publish this: the key that signs updates.
 update-key.private
 # What KB.Home keeps beside itself.
+guide
 apps.txt
 games.txt
 look.json

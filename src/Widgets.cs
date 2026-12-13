@@ -205,6 +205,7 @@ class ClockWidget : Widget
 
     protected override UIElement Build()
     {
+        Fonts.Head(clock);
         bool tall = Spot.H > 1;
         double size = Math.Min(tall ? 124 : 78, Wide / 4.6);
         clock.FontSize = size; date.FontSize = Math.Max(17, size * 0.21); power.FontSize = date.FontSize;
@@ -325,7 +326,8 @@ class TimerWidget : Widget
     protected override UIElement Build()
     {
         start = Button("", "Start or pause the timer", 54, Toggle);
-        time.VerticalAlignment = VerticalAlignment.Center;
+        time.VerticalAlignment = VerticalAlignment.Center; Fonts.Head(time);
+        System.Windows.Documents.Typography.SetNumeralAlignment(time, FontNumeralAlignment.Tabular);   // so that it does not shake while it counts
         var line = new DockPanel { VerticalAlignment = VerticalAlignment.Center, LastChildFill = false };
         var keys = Row(Button("", "Less time", 44, delegate { Add(-5); }), Button("", "More time", 44, delegate { Add(5); }), start);
         foreach (Border b in keys.Children) b.Margin = new Thickness(5, 0, 0, 0);

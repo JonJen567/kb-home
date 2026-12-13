@@ -98,7 +98,7 @@ class AppsWindow : Window
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; Topmost = true; Width = 1040; Height = 760;
         WindowStartupLocation = WindowStartupLocation.Manual; UseLayoutRounding = true;
-        FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"); Foreground = Ui.Fore;
+        Fonts.Wear(this); Foreground = Ui.Fore;
 
         var glyph = new TextBlock { Text = "\uE721", FontFamily = Ui.Icons, FontSize = 20, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
         var field = new Grid();
@@ -228,7 +228,7 @@ class AppsWindow : Window
 
     void Favourites() { favourites = home.AppItems.Select(i => MakeTile(i.Label, "", i.Image, i.Run)).ToList(); }
 
-    static ImageSource Picture(string file)
+    public static ImageSource Picture(string file)
     {
         if (!File.Exists(file)) return null;
         try
@@ -241,12 +241,23 @@ class AppsWindow : Window
         catch (Exception) { return null; }   // damaged file: the tile shows a letter
     }
 
+    // The picture of an app, or else its first letter or a sign.
+    public static FrameworkElement Face(string name, ImageSource icon, string glyph, double size)
+    {
+        if (icon == null)
+        {
+            var sign = new TextBlock { Text = glyph ?? name.Substring(0, 1).ToUpper(), FontSize = 24, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            if (glyph != null) sign.FontFamily = Ui.Icons;
+            return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(14), Background = Ui.Fill(30), Child = sign };
+        }
+        var picture = new Image { Source = icon, Width = size, Height = size };
+        RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+        return picture;
+    }
+
     Tile MakeTile(string name, string path, ImageSource icon, Action run, string glyph = null)
     {
-        UIElement face;
-        if (icon != null) face = new Image { Source = icon, Width = 52, Height = 52 };
-        else face = new Border { Width = 52, Height = 52, CornerRadius = new CornerRadius(14), Background = Ui.Fill(30), Child = new TextBlock { Text = glyph ?? name.Substring(0, 1).ToUpper(), FontFamily = glyph == null ? FontFamily : Ui.Icons, FontSize = 24, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-        RenderOptions.SetBitmapScalingMode(face, BitmapScalingMode.HighQuality);
+        FrameworkElement face = Face(name, icon, glyph, 52);
         var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(face);
         stack.Children.Add(new TextBlock { Text = name, FontSize = 15, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 12, 0, 0) });

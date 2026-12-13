@@ -219,6 +219,7 @@ class Board : Canvas
         Sync(); Edited();
     }
 
+    public bool Any { get { return spots.Count > 0; } }
     public bool Has(string kind) { return spots.Any(s => s.Kind == kind); }
 
     // False when there is no room for it.
@@ -341,7 +342,7 @@ class TrayWindow : Window
         board = owner;
         Title = "Edit widgets";
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
-        Width = 560; SizeToContent = SizeToContent.Height; UseLayoutRounding = true; FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"); Foreground = Ui.Fore;
+        Width = 560; SizeToContent = SizeToContent.Height; UseLayoutRounding = true; Fonts.Wear(this); Foreground = Ui.Fore;
         WindowStartupLocation = WindowStartupLocation.Manual;
         var top = new DockPanel { Margin = new Thickness(4, 0, 0, 4), Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
         Border done = Chip("", "Done", true, delegate { Close(); });
@@ -368,7 +369,7 @@ class TrayWindow : Window
         List();
     }
 
-    static Border Chip(string glyph, string text, bool strong, Action run)
+    public static Border Chip(string glyph, string text, bool strong, Action run)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (glyph != "") { TextBlock sign = Ui.Glyph(glyph, 16); sign.Margin = new Thickness(0, 0, 10, 0); row.Children.Add(sign); }

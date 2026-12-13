@@ -26,6 +26,7 @@ if ($LASTEXITCODE -or -not (Test-Path "$out\built.exe")) { throw 'KB.Home could 
 Move-Item "$out\built.exe" "$app\KB.Home.exe"
 Copy-Item "$root\install\Install.cmd" $stage
 Copy-Item "$root\install\setup.ps1", "$root\install\uninstall.ps1", "$root\LICENSE", "$root\wallpaper.png" $app
+Copy-Item "$root\fonts" $app -Recurse   # with their licences
 
 # Stops if anything personal is in there, such as the folder it was built in.
 Test-Private $stage (@($env:USERNAME, $env:COMPUTERNAME, [IO.File]::ReadAllText($Key)) + $Secrets)

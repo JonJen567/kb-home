@@ -32,7 +32,6 @@ class Sample : FrameworkElement
         var t = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(font, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), size, brush);
         dc.DrawText(t, new Point(x + (w - t.Width) / 2, y + (h - t.Height) / 2));
     }
-    static readonly FontFamily plain = new FontFamily("Segoe UI Variable Display, Segoe UI");
 
     // The wallpaper under the theme's own colours.
     static void Ground(DrawingContext dc, Rect r, Theme t)
@@ -65,7 +64,7 @@ class Sample : FrameworkElement
 
     // ---- The main screen with a layout. The measures are those of HomeWindow.Arrange on a screen of 1920 x 1080. ----
 
-    public static Sample OfHome(Map parts, HomeWindow home, double w, double h)
+    public static Sample OfHome(Map parts, HomeWindow home, double w, double h, FontFamily face = null)
     {
         return new Sample(w, h, delegate(DrawingContext dc, Rect r)
         {
@@ -82,7 +81,7 @@ class Sample : FrameworkElement
 
             if (on("tabs")) Box(dc, panel, right ? 1920 - edge - 250 : edge, 56, 250, 60, 30);
             if (text("clock") == "Corner") Box(dc, white, right ? edge : 1920 - edge - 150, 62, 150, 50, 12);
-            if (text("clock") == "Centre") Letters(dc, "12:30", plain, 190, white, 0, middle ? 90 : 200, 1920, 200);
+            if (text("clock") == "Centre") { if (text("middle") == "Nothing") Letters(dc, "12:30", face ?? Fonts.Big, 190, white, 0, middle ? 90 : 200, 1920, 200); else Box(dc, white, 885, 62, 150, 50, 12); }
 
             double tile = text("tiles") == "Small" ? 156 : text("tiles") == "Large" ? 268 : 208, card = Math.Max(250, Math.Min(540, 1080 - 544 - tile));
             string what = text("middle");
@@ -98,7 +97,7 @@ class Sample : FrameworkElement
                 double x = at(all);
                 for (int i = 0; i <= count; i++) { Box(dc, Ui.White((byte)(i == 0 ? 150 : 105 - i * 12)), x, y, i == 0 ? first : other, card, round); x += (i == 0 ? first : other) + 20; }
             }
-            if (what == "Widgets") Spots(dc, Board.Of(home, "strip", text("screens"), text("strip"), 12, 2), 12, 2, new Rect(edge, y, wide, block), t);
+            if (what == "Widgets") Spots(dc, Board.Of(home, "strip", text("screens"), text("strip"), 12, 2), 12, 2, new Rect(edge, y, wide, block), t, face);
             if (block > 0) y += block + 42;
             if (on("names")) { Box(dc, white, at(170), y, 170, 30, 9); y += 56; }
             else if (block > 0) y += 20;
@@ -115,26 +114,26 @@ class Sample : FrameworkElement
 
     // ---- The second screen with its widgets ----
 
-    public static Sample OfSide(string layout, HomeWindow home, double w, double h)
+    public static Sample OfSide(string layout, HomeWindow home, double w, double h, FontFamily face = null)
     {
         return new Sample(w, h, delegate(DrawingContext dc, Rect r)
         {
             int cols = home == null ? 12 : home.SideCols, rows = home == null ? 5 : home.SideRows;
             Ground(dc, r, Look.Theme);
             dc.PushTransform(new ScaleTransform(w / 1920, h / 1080));
-            Spots(dc, Board.Of(home, "side", layout, "Standard", cols, rows), cols, rows, new Rect(80, 80, 1760, 920), Look.Theme);
+            Spots(dc, Board.Of(home, "side", layout, "Standard", cols, rows), cols, rows, new Rect(80, 80, 1760, 920), Look.Theme, face);
             dc.Pop();
         });
     }
 
-    static void Spots(DrawingContext dc, List<Spot> all, int cols, int rows, Rect room, Theme t)
+    static void Spots(DrawingContext dc, List<Spot> all, int cols, int rows, Rect room, Theme t, FontFamily face)
     {
         double cw = room.Width / cols, ch = room.Height / rows, gap = 22;
         Brush card = Down(t.Top, t.Bottom), ink = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 215);
         foreach (Spot s in all)
         {
             double x = room.X + s.X * cw + gap / 2, y = room.Y + s.Y * ch + gap / 2, w = s.W * cw - gap, h = s.H * ch - gap;
-            if (s.Kind == "clock") { Letters(dc, "12:30", plain, Math.Min(h * 0.8, w / 2.6), Ui.White(235), x, y, w, h); continue; }
+            if (s.Kind == "clock") { Letters(dc, "12:30", face ?? Fonts.Big, Math.Min(h * 0.8, w / 2.6), Ui.White(235), x, y, w, h); continue; }
             Box(dc, s.Kind == "photos" ? Down(Full(Ui.Room), t.Bottom) : card, x, y, w, h, 34 * Look.Corner);
             WidgetKind kind = Widgets.Find(s.Kind);
             if (kind != null) Letters(dc, kind.Glyph, Ui.Icons, Math.Min(130, Math.Min(h, w) * 0.6), s.Kind == "music" ? Ui.Accent : ink, x, y, w, h);

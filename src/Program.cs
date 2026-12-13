@@ -379,7 +379,7 @@ static class Program
             if (mode == "--undo") { Undo(); return 0; }
             if (mode == "--preview")
             {
-                // --preview picture.png home|cards|games|page|edit|tray|side|side2|bar|apps|apps=query|menu0..menu9 background.jpg
+                // --preview picture.png home|cards|games|page|edit|tray|side|side2|bar|apps|apps=query|menu0..menu9|guide0..guide3 background.jpg
                 // "guest-" before the view shows it as on a PC without KB.Setup.
                 Ui.Still = true;
                 if (args[2].StartsWith("guest-")) { Lights.Pretend = true; args[2] = args[2].Substring(6); }
@@ -387,7 +387,7 @@ static class Program
                 var w = new HomeWindow(dir, args.Length > 5 ? int.Parse(args[4]) : 2560, args.Length > 5 ? int.Parse(args[5]) : 1440);
                 w.Preview(args[2]);
                 Window shown = w;
-                if (args[2].StartsWith("side") || args[2].StartsWith("menu"))
+                if (args[2].StartsWith("side") || args[2].StartsWith("menu") || args[2].StartsWith("guide"))
                 {
                     SideWindow side = w.PreviewSide(args[2] == "side2" ? 1 : 0);
                     shown = side;
@@ -398,12 +398,13 @@ static class Program
                     Dispatcher.PushFrame(wait);
                     side.Board.Refresh();
                 }
-                if (args[2].StartsWith("menu"))
+                if (args[2].StartsWith("menu") || args[2].StartsWith("guide"))
                 {
-                    w.Menu.Select(int.Parse(args[2].Substring(4)));
-                    var panel = (UIElement)w.Menu.Content;
-                    w.Menu.Content = null;
-                    shown = new Window { Content = new Grid { Width = w.Menu.Width, Height = w.Menu.Height, Children = { panel } } };
+                    MenuWindow m = args[2][0] == 'g' ? new MenuWindow(w, true) : w.Menu;
+                    m.Select(int.Parse(args[2].Substring(args[2].Length - 1)));
+                    var panel = (UIElement)m.Content;
+                    m.Content = null;
+                    shown = new Window { Content = new Grid { Width = m.Width, Height = m.Height, Children = { panel } } };
                 }
                 if (args[2].StartsWith("apps"))
                 {
@@ -432,7 +433,7 @@ static class Program
                 shown.Content = null;
                 Size size = new Size(root.Width, root.Height);
                 root.Children.Insert(0, new Image { Source = new BitmapImage(new Uri(args[3])), Stretch = Stretch.UniformToFill });
-                System.Windows.Documents.TextElement.SetFontFamily(root, w.FontFamily);
+                Fonts.Wear(root);
                 System.Windows.Documents.TextElement.SetForeground(root, shown is DesktopWindow ? Brushes.White : Ui.Fore);
                 root.Measure(size); root.Arrange(new Rect(size)); root.UpdateLayout();
                 var t = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);

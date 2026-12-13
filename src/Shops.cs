@@ -260,15 +260,21 @@ static class FirstRun
             "# \"app:Name\" opens an app by its Start menu name. Anything else is opened as a link or file path."
         };
         IEnumerable<string> chosen = Wanted.Take(8).Where(names.Contains).Take(5).Concat(browser).Concat(Wanted.Skip(8).Where(names.Contains)).Concat(new[] { "KB.Setup" }.Where(names.Contains));
-        foreach (string name in chosen) lines.Add((Short.ContainsKey(name) ? Short[name] : name) + " | app:" + name);
+        foreach (string name in chosen) lines.Add(Label(name) + " | app:" + name);
         if (lines.Count == 2) lines.Add("Files | explorer.exe | explorer.exe");
         return lines;
     }
+
+    public static string Label(string name) { return Short.ContainsKey(name) ? Short[name] : name; }
+
+    // Lies there until the welcome guide is finished, so that it comes back when the PC was turned off halfway.
+    public static string GuideFile(string folder) { return Path.Combine(folder, "guide"); }
 
     public static void Write(string folder)
     {
         string apps = Path.Combine(folder, "apps.txt"), games = Path.Combine(folder, "games.txt");
         if (File.Exists(apps) && File.Exists(games)) return;
+        if (!File.Exists(apps)) File.WriteAllText(GuideFile(folder), "");
         var names = new HashSet<string>(AppEntry.StartMenuNames(), StringComparer.OrdinalIgnoreCase);
         if (!File.Exists(apps)) File.WriteAllLines(apps, Apps(names), new UTF8Encoding(false));
         if (File.Exists(games)) return;

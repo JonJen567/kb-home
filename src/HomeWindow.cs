@@ -228,6 +228,7 @@ class HomeWindow : DesktopWindow
         time.HorizontalAlignment = HorizontalAlignment.Right; time.VerticalAlignment = VerticalAlignment.Top; time.Margin = new Thickness(0, 46, Strip.Inset, 0);
         clock.FontSize = 58; clock.FontWeight = FontWeights.SemiBold; clock.HorizontalAlignment = HorizontalAlignment.Right;
         date.FontSize = 19; date.Foreground = Ui.White(220); date.Margin = new Thickness(0, -4, 0, 0); date.HorizontalAlignment = HorizontalAlignment.Right;
+        Fonts.Head(clock, bigClock, heading, hello);
         time.Children.Add(clock); time.Children.Add(date);
         root.Children.Add(time);
 
@@ -325,7 +326,7 @@ class HomeWindow : DesktopWindow
         try { FirstRun.Write(dir); } catch (Exception e) { Say("Could not make the list of apps: " + e.Message); }
         Reload(); Show(View.Home);
         Look.Changed += async delegate { try { await lights.Wear(false); } catch (Exception) { } };   // not running: it gets it the next time
-        Look.Changed += delegate { Arrange(); Tick(); foreach (SideWindow s in Sides) s.Arrange(); };
+        Look.Changed += delegate { Arrange(); Tick(); RefreshMusic(); foreach (SideWindow s in Sides) s.Arrange(); };
         lights.Appeared += SyncAll;
         lights.Changed += SyncRoom;
         SyncRoom();
@@ -361,8 +362,9 @@ class HomeWindow : DesktopWindow
         if (what == "Games") { shelf.Resize(width, card, from); FillCards(); }
         HorizontalAlignment edge = centre ? HorizontalAlignment.Center : right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         // On the right everything is mirrored: the pages and the time change places as well.
+        clock.FontSize = 58 * Fonts.ClockSize;
         time.HorizontalAlignment = clock.HorizontalAlignment = date.HorizontalAlignment = right ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        time.Margin = new Thickness(right ? Strip.Inset : 0, 46, right ? 0 : Strip.Inset, 0);
+        time.Margin = new Thickness(right ? Strip.Inset : 0, Fonts.ClockSize > 1 ? 30 : 46, right ? 0 : Strip.Inset, 0);
         tabs.HorizontalAlignment = musicPanel.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
         tabs.Margin = new Thickness(right ? 0 : Strip.Inset, 56, right ? Strip.Inset : 0, 0);
         musicPanel.Margin = new Thickness(right ? 0 : Strip.Inset - 3, 0, right ? Strip.Inset - 3 : 0, 78);
@@ -372,9 +374,12 @@ class HomeWindow : DesktopWindow
         apps.Margin = new Thickness(0, what == "Nothing" || Look.On("names") ? 0 : 20, 0, 0);   // the name is what keeps the rows apart
         time.Visibility = clocks == "Corner" || clocks == "Centre" && view != View.Home ? Visibility.Visible : Visibility.Collapsed;
         middleTime.Visibility = clocks == "Centre" && view == View.Home ? Visibility.Visible : Visibility.Collapsed;
-        middleTime.Margin = new Thickness(0, height * (middle ? 0.1 : 0.2), 0, 0);
 
         if (what == "Widgets") { strip.Fill(width - 2 * Strip.Inset, Math.Max(380, card), 1); strip.Margin = new Thickness(centre || right ? 0 : Strip.Inset, 8, right ? Strip.Inset : 0, 8); }
+        // With games or widgets below there is no room for the big clock, so it becomes a small one at the top.
+        bool full = what == "Games" || what == "Widgets" && strip.Any;
+        bigClock.FontSize = (full ? 58 : 150) * Fonts.ClockSize; bigDate.FontSize = full ? 19 : 28; bigDate.Margin = new Thickness(0, full ? -4 : -14, 0, 0);
+        middleTime.Margin = new Thickness(0, full ? time.Margin.Top : height * (middle ? 0.1 : 0.2), 0, 0);
         tabs.Visibility = view == View.Home && !Look.On("tabs") ? Visibility.Collapsed : Visibility.Visible;
         bool page = HasWidgetPage;
         if (page) { board.Fill(width - 2 * Strip.Inset, height - 356, 1); board.Margin = new Thickness(Strip.Inset, 166, 0, 0); }
@@ -495,6 +500,20 @@ class HomeWindow : DesktopWindow
 
     public void OpenMenu() { menu.Open(null); }
     public MenuWindow Menu { get { return menu; } }
+
+    // The guide for the first start. It can be opened again from the menu.
+    MenuWindow guide;
+    public void OpenGuide()
+    {
+        if (guide == null) { guide = new MenuWindow(this, true); guide.Closed += delegate { guide = null; }; }
+        guide.Open(null);
+    }
+    public void GuideDone()
+    {
+        try { File.Delete(FirstRun.GuideFile(dir)); } catch (IOException) { }   // it then shows once more
+        Say("Ctrl+Alt+M opens the control menu. The guide is there too, under System.");
+    }
+    public int GameCount { get { return games.Items.Count; } }
     public void ReloadApps() { Reload(); }
     public void ReloadAll() { gamesLoaded = false; Reload(); LoadGames(); }
 
@@ -604,7 +623,7 @@ class HomeWindow : DesktopWindow
         musicBusy = false;
         if (coverOf != music.Art || cover.Background == null) { coverOf = music.Art; cover.Background = music.Art == null ? (Brush)Ui.White(22) : Ui.Picture(music.Art); }
         song.Text = music.Title; artist.Text = music.Artist; playGlyph.Text = music.Playing ? "\uE769" : "\uE768";
-        musicPanel.Visibility = music.Title == "" || !Look.On("music") || Shown("music") ? Visibility.Collapsed : Visibility.Visible;
+        musicPanel.Visibility = music.Title == "" || !Look.On("music") ? Visibility.Collapsed : Visibility.Visible;
     }
 
     async void Media(int what)
@@ -962,11 +981,12 @@ class HomeWindow : DesktopWindow
         listen.Tick += delegate
         {
             IntPtr front = Native.GetForegroundWindow();
-            bool here = front == Handle || front == Desktop || menu.IsVisible || appMenu.IsVisible;
+            bool here = front == Handle || front == Desktop || menu.IsVisible || appMenu.IsVisible || guide != null && front == guide.Handle;
             TimeSpan pace = TimeSpan.FromMilliseconds(here ? pad.Quiet ? 100 : 33 : 250);
             if (listen.Interval != pace) listen.Interval = pace;
             // Only listens while the home screen or bare desktop is in front, never during a game.
             if (menu.IsVisible && front == menu.Handle) { menu.OnPad(pad.Poll(true)); return; }
+            if (guide != null && front == guide.Handle) { guide.OnPad(pad.Poll(true)); return; }
             if (appMenu.IsVisible && front == appMenu.Handle) { appMenu.OnPad(pad.Poll(true)); return; }
             bool active = front == Handle || front == Desktop;
             if (!active) away = true;
@@ -986,7 +1006,7 @@ class HomeWindow : DesktopWindow
         Every(3, delegate { if (Shown("notices")) notices.Refresh(); });
         Every(1, SyncBoards);
         Every(5, RefreshLights);   // picks up changes made in the KB.Setup app
-        Dispatcher.BeginInvoke(new Action(delegate { LoadGames(); appMenu.Refresh(); }), DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke(new Action(delegate { LoadGames(); appMenu.Refresh(); if (File.Exists(FirstRun.GuideFile(dir))) OpenGuide(); }), DispatcherPriority.ApplicationIdle);
         WindowsKey.Start(appMenu.Toggle);
         if (!Native.RegisterHotKey(Handle, 1, 0x4003, 0x4D)) Say("Another program uses Ctrl+Alt+M, so it will not open the menu");
         System.Windows.Interop.HwndSource.FromHwnd(Handle).AddHook(HotKey);

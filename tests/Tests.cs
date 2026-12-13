@@ -225,6 +225,45 @@ static class Tests
     static double Bright(System.Windows.Media.Color c) { return 0.2126 * Part(c.R) + 0.7152 * Part(c.G) + 0.0722 * Part(c.B); }
     static double Contrast(System.Windows.Media.Color a, System.Windows.Media.Color b) { double x = Bright(a), y = Bright(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
 
+    static void FontChoice()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Look.Load(dir);
+            foreach (string layout in Look.Layouts.Keys)
+            {
+                Look.Set(Look.Whole(layout));
+                Is(Look.Layout, layout, layout + " is found again with its font");
+                Is(Look.Text("font") + Look.Text("clockFont"), string.Concat(Look.FontsOf(layout)), layout + " brings its font");
+            }
+            Look.ChooseFont("font", "Georgia"); Look.Set(Look.Whole("Cockpit"));
+            Is(Look.Text("font"), "Georgia", "a font someone chose stays with another layout");
+            Is(Look.Layout, "Cockpit", "and the layout is still called by its name");
+            Is(Fonts.Family("No such font").Source.Contains("Segoe UI"), true, "a font that is not there gives the usual one");
+            Is(Fonts.Family("a#b,c").Source.Contains("#"), false, "a strange name from a shared look is not used");
+            Is(Fonts.Names()[0], Fonts.Usual, "the usual one comes first");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    // Choosing apps in the welcome guide.
+    static void RowOfApps()
+    {
+        string file = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid() + ".txt");
+        try
+        {
+            File.WriteAllLines(file, new[] { "# About", "Files | explorer.exe | explorer.exe", "Steam | app:Steam" });
+            var row = new AppList(file);
+            Is(row.Has("steam"), true, "in the row"); Is(row.Has("Files"), false, "not from the Start menu");
+            row.Toggle("Google Chrome"); row.Toggle("Steam");
+            Is(string.Join(";", File.ReadAllLines(file)), "# About;Files | explorer.exe | explorer.exe;Chrome | app:Google Chrome", "one added, one taken away");
+            Is(new AppList(file).Has("Google Chrome"), true, "read again");
+        }
+        finally { File.Delete(file); }
+    }
+
     // Which window belongs to a program that is clicked on the home screen.
     static void Minimised()
     {
@@ -260,7 +299,7 @@ static class Tests
     static int Main()
     {
         Ui.Still = true;
-        Boards(); Pads(); ShopFiles(); First(); Looks(); Layouts(); Heard(); Widgetry(); News(); Minimised();
+        Boards(); Pads(); ShopFiles(); First(); Looks(); Layouts(); Heard(); Widgetry(); News(); Minimised(); RowOfApps(); FontChoice();
         Is(NetworkWidget.Speed(12500000), "100 Mb/s", "network speed");
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed;

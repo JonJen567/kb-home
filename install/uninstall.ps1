@@ -16,8 +16,8 @@ if (-not $FilesOnly) {
 }
 foreach ($link in "$Startup\KB.Home.lnk", "$Programs\KB.Home.lnk") { if (Test-Path $link) { Remove-Item $link } }
 Set-Location $env:TEMP
-$mine = 'apps.txt', 'games.txt', 'look.json', 'lights.json', 'ps5', 'sounds-on', 'side-panel-off', 'side-panel-2-off', 'side-panel-3-off', 'side-panel-4-off', 'side-panel-5-off', 'notifications-off', 'windows-start-menu', 'windows-taskbar', 'error.log', 'crashes.log'
+$mine = 'guide', 'apps.txt', 'games.txt', 'look.json', 'lights.json', 'ps5', 'sounds-on', 'side-panel-off', 'side-panel-2-off', 'side-panel-3-off', 'side-panel-4-off', 'side-panel-5-off', 'notifications-off', 'windows-start-menu', 'windows-taskbar', 'error.log', 'crashes.log'
 foreach ($file in [IO.File]::ReadAllLines("$Target\files.txt") + $mine) { Remove-Item -LiteralPath "$Target\$file" -Force -ErrorAction SilentlyContinue }
-foreach ($folder in 'looks', 'icons', 'update', 'backup') { Remove-Item -LiteralPath "$Target\$folder" -Recurse -Force -ErrorAction SilentlyContinue }
+foreach ($folder in 'looks', 'icons', 'fonts', 'update', 'backup') { Remove-Item -LiteralPath "$Target\$folder" -Recurse -Force -ErrorAction SilentlyContinue }
 if (-not (Get-ChildItem -LiteralPath $Target -Force)) { Remove-Item -LiteralPath $Target }
 if (-not $FilesOnly) { Write-Host 'KB.Home is removed.'; Start-Sleep 3 }

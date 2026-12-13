@@ -93,7 +93,7 @@ class BarWindow : Window
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; ShowActivated = false; Topmost = true; SizeToContent = SizeToContent.WidthAndHeight;
         WindowStartupLocation = WindowStartupLocation.Manual; UseLayoutRounding = true;
-        FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI"); Foreground = Ui.Fore;
+        Fonts.Wear(this); Foreground = Ui.Fore;
 
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(Glyph("", "Home screen", delegate { Keys(0x44); }));   // Windows+D
@@ -117,7 +117,7 @@ class BarWindow : Window
             Background = Ui.Panel, Child = options
         }, 16);
         System.Windows.Documents.TextElement.SetForeground(choices.Child, Ui.Fore);
-        System.Windows.Documents.TextElement.SetFontFamily(choices.Child, FontFamily);
+        Fonts.Wear((FrameworkElement)choices.Child);
         IsVisibleChanged += delegate { if (!IsVisible) choices.IsOpen = false; };
         SizeChanged += delegate { Place(); };
         timer.Tick += delegate { Tick(); };

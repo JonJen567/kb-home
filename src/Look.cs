@@ -32,7 +32,8 @@ static class Look
     {
         { "theme", "Midnight" }, { "accent", "Automatic" }, { "cards", "Glass" }, { "corners", "Round" }, { "size", "Normal" }, { "clockStyle", "As in Windows" }, { "tint", "Light" },
         { "greeting", true }, { "middle", "Games" }, { "place", "Bottom" }, { "align", "Left" }, { "tiles", "Medium" }, { "names", true }, { "buttons", true }, { "music", true }, { "clock", "Corner" },
-        { "sounds", "Off" }, { "volume", "Quiet" }, { "tabs", true }, { "strip", "Standard" }, { "screens", "Console" }, { "widgetsPage", "" }, { "night", "Off" }, { "nightFrom", "20" }, { "together", false }
+        { "sounds", "Off" }, { "volume", "Quiet" }, { "tabs", true }, { "strip", "Standard" }, { "screens", "Console" }, { "widgetsPage", "" }, { "night", "Off" }, { "nightFrom", "20" }, { "together", false },
+        { "font", Fonts.Usual }, { "clockFont", Fonts.Same }, { "clockSize", "Normal" }, { "bold", false }, { "layoutFonts", true }
     };
 
     static Theme Make(string name, string top, string bottom, bool light, string high, string low, string own = null)
@@ -75,7 +76,7 @@ static class Look
     public static readonly Dictionary<string, Map> Layouts = new Dictionary<string, Map>
     {
         { "Console", Parts("Console", true, "Games", "Bottom", "Left", "Medium", true, true, true, "Corner") },
-        { "Dashboard", Parts("Dashboard", true, "Widgets", "Bottom", "Left", "Medium", true, true, true, "Corner") },
+        { "Dashboard", Parts("Dashboard", true, "Widgets", "Bottom", "Left", "Medium", true, true, false, "Corner") },
         { "Gallery", Parts("Gallery", false, "Games", "Middle", "Left", "Small", false, true, false, "Corner") },
         { "Launcher", Parts("Launcher", true, "Nothing", "Middle", "Left", "Large", true, true, true, "Corner") },
         { "Minimal", Parts("Minimal", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Centre") },
@@ -88,6 +89,23 @@ static class Look
         { "Mirrored", Parts("Mirrored", true, "Games", "Bottom", "Right", "Medium", true, true, true, "Corner") },
         { "Zen", Parts("Zen", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Hidden", "Standard", false) }
     };
+    // The fonts that go with them, for the text and for the clock.
+    static readonly Dictionary<string, string[]> fonts = new Dictionary<string, string[]>
+    {
+        { "Dashboard", new[] { "Space Grotesk", Fonts.Same } }, { "Gallery", new[] { "Outfit", Fonts.Same } }, { "Launcher", new[] { Fonts.Usual, "Sora" } }, { "Minimal", new[] { Fonts.Usual, "Outfit" } },
+        { "Cinema", new[] { "Bahnschrift", Fonts.Same } }, { "Couch", new[] { "Lexend", Fonts.Same } }, { "Dock", new[] { Fonts.Usual, "Space Grotesk" } }, { "Cockpit", new[] { "Oxanium", Fonts.Same } },
+        { "Focus", new[] { "Lexend", Fonts.Same } }, { "Lounge", new[] { Fonts.Usual, "Georgia" } }, { "Zen", new[] { "Outfit", Fonts.Same } }
+    };
+    public static string[] FontsOf(string layout) { string[] f; return fonts.TryGetValue(layout, out f) ? f : new[] { Fonts.Usual, Fonts.Same }; }
+    // Everything that choosing a layout changes. Someone who chose a font keeps it.
+    public static Map Whole(string layout)
+    {
+        var all = new Map(Layouts[layout]);
+        if (On("layoutFonts")) { string[] f = FontsOf(layout); all["font"] = f[0]; all["clockFont"] = f[1]; }
+        return all;
+    }
+    public static void ChooseFont(string key, string name) { Set(new Map { { key, name }, { "layoutFonts", false } }); }
+
     public static readonly string[] Strips = { "Standard", "Cockpit", "Focus", "Lounge" };
 
     static string File_ { get { return Path.Combine(folder, "look.json"); } }
@@ -168,7 +186,7 @@ static class Look
     {
         string theme = Text("theme"), layout = Layout;
         string[] themes = Themes.Select(t => t.Name).Where(n => n != theme).ToArray(), layouts = Layouts.Keys.Where(n => n != layout && n != "Zen").ToArray(), corners = { "Round", "Round", "Soft", "Square" };
-        var next = new Map(Layouts[layouts[chance.Next(layouts.Length)]]);
+        Map next = Whole(layouts[chance.Next(layouts.Length)]);
         next["theme"] = themes[chance.Next(themes.Length)]; next["accent"] = "Automatic"; next["corners"] = corners[chance.Next(corners.Length)];
         Set(next);
     }
@@ -341,6 +359,7 @@ static class Ui
 
     public static void Apply()
     {
+        Fonts.Apply();
         Theme t = Look.Theme;
         string cards = Look.Text("cards");
         byte thin = (byte)(cards == "Solid" ? 255 : cards == "Clear" ? 105 : t.Light ? 214 : 182);
