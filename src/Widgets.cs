@@ -510,7 +510,7 @@ class WeatherWidget : Widget
         if (Asked) return;
         face.Children.Clear();
         TextBox box = Fields.Text("Your town or city");
-        TextBlock note = Ui.Text("The name is sent to open-meteo.com.", 14, Ui.Soft);
+        TextBlock note = Ui.Text("Press Enter to find it. The name is sent to open-meteo.com.", 14, Ui.Soft);
         note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(4, 8, 0, 0);
         box.KeyDown += async delegate(object s, KeyEventArgs e)
         {
