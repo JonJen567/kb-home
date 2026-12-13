@@ -396,7 +396,7 @@ class HomeWindow : DesktopWindow
         AddButton("Games", "\uE7FC", delegate { Show(View.Games); });
         if (HasWidgetPage) AddButton("Widgets", "\uE74C", delegate { Show(View.Widgets); });
         if (HasPs5) AddButton("PlayStation 5", "\uE7F4", delegate { PlayStation5(); });
-        if (Wallpapers.Installed) AddButton("Next wallpaper", "\uE771", NextWallpaper);
+        AddButton("Next wallpaper", "\uE771", NextWallpaper);
         AddButton("Menu", "\uE713", OpenMenu);
         AddButton("Power", "\uE7E8", delegate { menu.Open("Power"); });
         button = Math.Min(button, buttons.Count - 1);
@@ -860,16 +860,23 @@ class HomeWindow : DesktopWindow
 
     public void NextWallpaper() { ChangeWallpaper(1); }
 
-    public void ChangeWallpaper(int step)
+    public async void ChangeWallpaper(int step) { await ShowWallpaper(() => Wallpapers.Change(step)); }
+
+    bool changing;   // one at a time
+    public async System.Threading.Tasks.Task ShowWallpaper(Func<System.Threading.Tasks.Task<string>> change)
     {
-        try { Say(Wallpapers.Change(step)); WallpaperLights(false); }
+        if (changing) return;
+        changing = true;
+        try { Say(await change()); WallpaperLights(false); }
         catch (Exception e) { Say("Could not change wallpaper: " + e.Message); }
+        finally { changing = false; }
+        menu.Refresh();
     }
 
     async void WallpaperLights(bool quiet)
     {
         gameLights = false;
-        if (!lights.Match || !lights.Installed || !Wallpapers.Installed) return;
+        if (!lights.Match || !lights.Installed) return;
         try { await lights.Show(Wallpapers.Colors()); }
         catch (Exception e) { if (!quiet) Say("Lights not changed: " + e.Message); }
     }
@@ -886,7 +893,7 @@ class HomeWindow : DesktopWindow
     public async System.Threading.Tasks.Task SetMatch(bool on)
     {
         await lights.SetMatch(on);
-        if (on && Wallpapers.Installed) await lights.Show(Wallpapers.Colors());
+        if (on) await lights.Show(Wallpapers.Colors());
     }
 
     async void RefreshLights()
@@ -936,7 +943,7 @@ class HomeWindow : DesktopWindow
         else if (e.IsRepeat) return;
         else if (e.Key == Key.Enter || e.Key == Key.Space) Confirm();
         else if (e.Key == Key.Escape || e.Key == Key.Back) Back();
-        else if (e.Key == Key.W) { if (Wallpapers.Installed) NextWallpaper(); }
+        else if (e.Key == Key.W) NextWallpaper();
         else if (e.Key == Key.G) Show(View.Games);
         else if (e.Key == Key.M) OpenMenu();
         else return;
@@ -950,7 +957,7 @@ class HomeWindow : DesktopWindow
         if (p.Confirm) Confirm();
         if (p.Back) Back();
         if (p.Menu) OpenMenu();
-        if (p.Wallpaper && Wallpapers.Installed) NextWallpaper();
+        if (p.Wallpaper) NextWallpaper();
         if (p.Play) Media(0);
         if (p.Previous) Media(-1);
         if (p.Next) Media(1);

@@ -28,17 +28,21 @@ static class Steam
         return m.Success ? m.Groups[1].Value : "";
     }
 
+    // The "steamapps" folders, one on each drive that Steam uses.
+    public static List<string> Libraries()
+    {
+        string list = Path.Combine(Folder(), @"steamapps\libraryfolders.vdf");
+        try { return File.Exists(list) ? Regex.Matches(File.ReadAllText(list), "\"path\"\\s+\"(.*?)\"").Cast<Match>().Select(m => Path.Combine(m.Groups[1].Value.Replace(@"\\", @"\"), "steamapps")).Where(Directory.Exists).ToList() : new List<string>(); }
+        catch (IOException) { return new List<string>(); }   // Steam is writing it
+    }
+
     // Installed games, most recently played first.
     public static List<Item> Games()
     {
-        string steam = Folder(), list = Path.Combine(steam, @"steamapps\libraryfolders.vdf");
         var found = new List<Item>();
-        Dictionary<string, int> minutes = Minutes(steam);
-        if (!File.Exists(list)) return new List<Item>();
-        foreach (Match lib in Regex.Matches(File.ReadAllText(list), "\"path\"\\s+\"(.*?)\""))
+        Dictionary<string, int> minutes = Minutes(Folder());
+        foreach (string apps in Libraries())
         {
-            string apps = Path.Combine(lib.Groups[1].Value.Replace(@"\\", @"\"), "steamapps");
-            if (!Directory.Exists(apps)) continue;
             foreach (string file in Directory.GetFiles(apps, "appmanifest_*.acf"))
             {
                 try
@@ -111,84 +115,6 @@ static class Steam
     }
 
     static string CoverFile(string steam, string id) { return Find(steam, id, "library_600x900.jpg") ?? Find(steam, id, "library_capsule.jpg"); }
-}
-
-// Switches between the wallpapers in the Wallpaper Engine folder named "Console".
-static class Wallpapers
-{
-    static readonly string engine = Path.Combine(Steam.Folder(), @"steamapps\common\wallpaper_engine");
-    static readonly string workshop = Path.Combine(Steam.Folder(), @"steamapps\workshop\content\431960");
-    static readonly string[] White = { "#ffd9a8", "#ffc078", "#fff1dc" };   // for a grey wallpaper
-    static string last;
-    public static readonly bool Installed = File.Exists(Path.Combine(engine, "wallpaper32.exe"));
-
-    static Dictionary<string, object> Read(string file)
-    {
-        return (Dictionary<string, object>)new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(File.ReadAllText(file, Encoding.UTF8));
-    }
-
-    static Dictionary<string, object> Settings()
-    {
-        foreach (object user in Read(Path.Combine(engine, "config.json")).Values)
-        {
-            var u = user as Dictionary<string, object>;
-            if (u != null && u.ContainsKey("general")) return (Dictionary<string, object>)u["general"];
-        }
-        throw new Exception("Wallpaper Engine has no settings yet");
-    }
-
-    public static void OpenEngine() { Process.Start(Path.Combine(engine, "wallpaper32.exe"), "-showwindow"); }
-
-    // The title of the wallpaper on the main screen.
-    public static string Title()
-    {
-        string id = last ?? Showing(Settings());
-        if (id == null) return "";
-        var info = Read(Path.Combine(workshop, id, "project.json"));
-        return info.ContainsKey("title") ? (string)info["title"] : id;
-    }
-
-    // Shows the next (1) or previous (-1) wallpaper and returns its title.
-    public static string Change(int step)
-    {
-        var general = Settings();
-        var ids = Choices(general).Where(i => File.Exists(Path.Combine(workshop, i, "project.json"))).ToList();
-        if (ids.Count == 0) throw new Exception("there are no wallpapers to choose from in Wallpaper Engine");
-        last = ids[(Math.Max(0, ids.IndexOf(last ?? Showing(general))) + step + ids.Count) % ids.Count];
-        string project = Path.Combine(workshop, last, "project.json");
-        Process.Start(Path.Combine(engine, "wallpaper32.exe"), "-control openWallpaper -file \"" + project + "\" -monitor 0");
-        return Title();
-    }
-
-    // The Workshop ids in the folder named "Console", or every downloaded wallpaper when there is no such folder.
-    static IEnumerable<string> Choices(Dictionary<string, object> general)
-    {
-        object browser, folders;
-        if (general.TryGetValue("browser", out browser) && ((Dictionary<string, object>)browser).TryGetValue("folders", out folders))
-            foreach (Dictionary<string, object> folder in (object[])folders)
-                if ((string)folder["title"] == "Console") return ((Dictionary<string, object>)folder["items"]).Keys;
-        return Directory.Exists(workshop) ? Directory.GetDirectories(workshop).Select(Path.GetFileName) : new string[0];
-    }
-
-    // The Workshop id of the wallpaper on the main screen.
-    static string Showing(Dictionary<string, object> general)
-    {
-        var selected = (Dictionary<string, object>)((Dictionary<string, object>)general["wallpaperconfig"])["selectedwallpapers"];
-        if (!selected.ContainsKey("Monitor0")) return null;
-        Match m = Regex.Match((string)((Dictionary<string, object>)selected["Monitor0"])["file"], @"/431960/(\d+)/");
-        return m.Success ? m.Groups[1].Value : null;
-    }
-
-    public static string[] Colors()
-    {
-        string id = last ?? Showing(Settings());
-        var info = id == null ? null : Read(Path.Combine(workshop, id, "project.json"));
-        if (info == null || !info.ContainsKey("preview")) return White;
-        var picture = new BitmapImage();
-        picture.BeginInit(); picture.CacheOption = BitmapCacheOption.OnLoad;
-        picture.UriSource = new Uri(Path.Combine(workshop, id, (string)info["preview"])); picture.EndInit();
-        return Lights.ColorsOf(picture) ?? White;
-    }
 }
 
 // Whatever Windows says is playing: Spotify, a browser, and so on.

@@ -264,6 +264,31 @@ static class Tests
         finally { File.Delete(file); }
     }
 
+    // Which wallpapers the buttons go through.
+    static void WallpaperFolders()
+    {
+        const string list = "[{\"title\":\"Nature\",\"items\":{\"1\":1,\"2\":1,\"3\":1},\"subfolders\":[{\"title\":\"Night\",\"items\":{\"4\":1},\"subfolders\":[]}]},{\"title\":\"Winter\",\"items\":{\"2\":1,\"3\":1}},{\"title\":\"Empty\"}]";
+        var all = Wallpapers.FoldersOf((object[])new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(list));
+        Is(string.Join("|", all.Select(f => f.Key + ":" + string.Join(",", f.Value))), "Nature:1,2,3,4|Nature / Night:4|Winter:2,3|Empty:", "the folders of Wallpaper Engine");
+        Is(Wallpapers.FoldersOf(null).Count, 0, "no folders at all");
+        Is(Wallpapers.Home(all, "1", null), "Nature", "the only folder it is in");
+        Is(Wallpapers.Home(all, "2", null), "Winter", "the smallest of two");
+        Is(Wallpapers.Home(all, "2", "Nature"), "Nature", "the one used last");
+        Is(Wallpapers.Home(all, "1", "Winter"), "Nature", "another folder was opened");
+        Is(Wallpapers.Home(all, "9", "Winter"), null, "in no folder"); Is(Wallpapers.Home(all, null, "Winter"), null, "nothing shows");
+        var three = new[] { "a", "b", "c" };
+        Is(Wallpapers.Step(three, "B", 1) + Wallpapers.Step(three, "c", 1) + Wallpapers.Step(three, "a", -1) + Wallpapers.Step(three, "x", 1) + Wallpapers.Step(three, null, -1), "cac" + "ac", "next and previous");
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(Path.Combine(dir, "inner"));
+        try
+        {
+            foreach (string f in new[] { "b.JPG", "a.png", "notes.txt", @"inner\c.jpg" }) File.WriteAllText(Path.Combine(dir, f), "");
+            Is(string.Join(",", Wallpapers.PicturesIn(dir).Select(Path.GetFileName)), "a.png,b.JPG", "only the pictures in that folder");
+            Is(Wallpapers.PicturesIn(Path.Combine(dir, "gone")).Count, 0, "a folder that is away");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     // Which window belongs to a program that is clicked on the home screen.
     static void Minimised()
     {
@@ -299,7 +324,7 @@ static class Tests
     static int Main()
     {
         Ui.Still = true;
-        Boards(); Pads(); ShopFiles(); First(); Looks(); Layouts(); Heard(); Widgetry(); News(); Minimised(); RowOfApps(); FontChoice();
+        Boards(); Pads(); ShopFiles(); First(); Looks(); Layouts(); Heard(); Widgetry(); News(); Minimised(); RowOfApps(); FontChoice(); WallpaperFolders();
         Is(NetworkWidget.Speed(12500000), "100 Mb/s", "network speed");
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed;

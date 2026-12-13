@@ -655,7 +655,7 @@ class LightsWidget : Widget
         power = Button("", "Lights on or off", 60, delegate { Change(lights.SetPower(!lights.Power)); });
         match = Button("", "Match lights to wallpaper", 60, delegate { Change(Home.SetMatch(!lights.Match)); });
         var controls = Row(power);
-        if (Wallpapers.Installed) { controls.Children.Add(match); controls.Children.Add(Button("", "Next wallpaper", 60, Home.NextWallpaper)); }
+        controls.Children.Add(match); controls.Children.Add(Button("", "Next wallpaper", 60, Home.NextWallpaper));
         controls.Children.Add(Button("", "Menu", 60, delegate { Home.OpenMenu(); }));
         note.Opacity = 0.8; note.VerticalAlignment = VerticalAlignment.Center; note.Margin = new Thickness(14, 0, 0, 0); note.MaxWidth = Math.Max(60, Wide - 76 * controls.Children.Count - 20);
         controls.Children.Add(note);
@@ -692,7 +692,7 @@ class LightsWidget : Widget
     {
         Lights l = Home.Lights;
         Lit(power, l.Online && l.Power); Lit(match, l.Match);
-        note.Text = !l.Online ? "KB.Setup is not running" : l.Match && Wallpapers.Installed ? "Following the wallpaper" : "";
+        note.Text = !l.Online ? "KB.Setup is not running" : l.Match ? "Following the wallpaper" : "";
         foreach (Border dot in dots)
             dot.BorderBrush = l.Online && !l.Match && string.Equals((string)dot.Tag, l.Color, StringComparison.OrdinalIgnoreCase) ? (Brush)Ui.Fore : Brushes.Transparent;
         if (!brightness.Dragging) brightness.Value = l.Brightness / 100.0;

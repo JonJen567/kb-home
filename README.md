@@ -12,13 +12,14 @@ A home screen for Windows 11 that feels like a game console. It takes the place 
 - **Widgets**: 20 of them, such as weather, music, calendar, processor, graphics card, network, notes, timer and photos. Drag them where you want, change their size, and put them on the home page, on a page of their own or on every other screen, each with its own set.
 - **Looks**: 22 themes, some with an accent of their own, that colour every screen as softly or strongly as you like, accent colours, 13 layouts with other screens to match, small pictures of every theme and layout before you choose, another theme at night, undo with Ctrl+Z, things to the left, in the centre or to the right, corners, tile sizes, and seven sets of quiet sounds that are off until you want them. Save a look, or share its file.
 - **Text**: ten fonts that are easy to read from a distance, one for the text and another for the clock and headings if you like, sizes and thicker letters. Layouts bring a font that suits them, unless you chose your own. Any other font on the PC works too, and so do font files you put in the folder `fonts`.
+- **Wallpapers**: the next or previous one from the home screen or with the controller. It goes through the Wallpaper Engine folder that your wallpaper is in, another folder you choose or the playlist, or through ordinary pictures if you do not have Wallpaper Engine. On the main screen or on all of them.
 - **Out of the way while you play**: it stops drawing when something covers it.
 
 ![Choosing a layout by its picture](docs/look.png)
 
 ![Choosing fonts](docs/text.png)
 
-Parts you have no use for stay away: lights need [KB.Setup](https://github.com/JonJen567/kb-setup), wallpapers need Wallpaper Engine, and the PlayStation part needs PS Remote Play.
+Parts you have no use for stay away: lights need [KB.Setup](https://github.com/JonJen567/kb-setup), and the PlayStation part needs PS Remote Play.
 
 ## Install
 

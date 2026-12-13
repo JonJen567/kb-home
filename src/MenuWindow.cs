@@ -113,7 +113,7 @@ class MenuWindow : Window
         add("Text", "\uE8D2", TextOptions);
         add("Home screen", "\uE80F", HomeOptions);
         add("Widgets", "\uE74C", WidgetOptions);
-        if (Wallpapers.Installed) add("Wallpaper", "\uE771", WallpaperOptions);
+        add("Wallpaper", "\uE771", WallpaperOptions);
         add("Sound", "\uE767", SoundOptions);
         if (PlayStation.Possible || home.HasPs5) add("PlayStation 5", "\uE7F4", PlayStationOptions);
         add("Apps", "\uE71D", AppOptions);
@@ -431,7 +431,6 @@ class MenuWindow : Window
             new Option { Name = "Brightness", Value = () => l.Brightness + " %", Level = () => l.Brightness / 100.0, Change = step => Do(l.SetBrightness(l.Brightness + step * 5)) },
             new Option { Name = "Effect speed", Value = () => l.Speed + " %", Level = () => l.Speed / 100.0, Change = step => Do(l.SetSpeed(l.Speed + step * 10)) }
         };
-        if (!Wallpapers.Installed) list.RemoveAll(o => o.Name == "Follow the wallpaper");
         string head = "Devices";
         foreach (var device in l.Devices)
         {
@@ -454,15 +453,30 @@ class MenuWindow : Window
 
     List<Option> WallpaperOptions()
     {
-        var list = new List<Option>
+        var list = new List<Option> { new Option { Name = "Wallpaper", Value = Wallpapers.Title, Change = step => home.ChangeWallpaper(step) } };
+        if (Wallpapers.Engine) list.Add(new Option { Name = "Switch between", Value = () => Wallpapers.Pictures ? "Ordinary pictures" : "Wallpaper Engine", Change = delegate { Wallpapers.Pictures = !Wallpapers.Pictures; Rebuild(); } });
+        if (Wallpapers.Pictures)
         {
-            new Option { Name = "Wallpaper", Value = Wallpapers.Title, Change = step => home.ChangeWallpaper(step) },
-            Toggle("Lights follow the wallpaper", () => home.Lights.Match, on => Do(home.SetMatch(on))),
-            new Option { Name = "Open Wallpaper Engine", Run = delegate { Wallpapers.OpenEngine(); } }
-        };
-        if (!home.Lights.Installed) list.RemoveAt(1);
+            list.Add(new Option { Name = "Folder", Value = Wallpapers.FolderName, Change = step => Wallpapers.NextFolder(step) });
+            list.Add(new Option { Name = "Choose a picture", Value = () => "Browse", Run = ChoosePicture });
+            list.Add(new Option { Name = "Size of the picture", Value = () => Wallpapers.Size, Change = step => Do(Wallpapers.Fit(Wallpapers.Step(Wallpapers.Sizes, Wallpapers.Size, step))) });
+        }
+        else list.Add(new Option { Name = "Folder", Value = Wallpapers.Place, Change = step => Wallpapers.From = Wallpapers.Step(Wallpapers.Places(), Wallpapers.From, step) });
+        if (home.OtherScreens > 0) list.Add(Toggle("On every screen", () => Wallpapers.EveryScreen, on => Wallpapers.EveryScreen = on));
+        if (home.Lights.Installed) list.Add(Toggle("Lights follow the wallpaper", () => home.Lights.Match, on => Do(home.SetMatch(on))));
+        if (Wallpapers.Engine) list.Add(new Option { Head = "", Name = "Open Wallpaper Engine", Run = delegate { Wallpapers.OpenEngine(); } });
         return list;
     }
+
+    async void ChoosePicture()
+    {
+        var ask = new Microsoft.Win32.OpenFileDialog { Title = "Choose a picture", Filter = "Pictures|*.jpg;*.jpeg;*.jfif;*.png;*.bmp", InitialDirectory = Wallpapers.PictureFolder };
+        Hide();   // the menu closes when another window comes in front, and opens again afterwards
+        if (ask.ShowDialog(home) == true) await home.ShowWallpaper(() => Wallpapers.Use(ask.FileName));
+        Open("Wallpaper");
+    }
+
+    public void Refresh() { if (IsVisible) Update(); }
 
     List<Option> SoundOptions()
     {
