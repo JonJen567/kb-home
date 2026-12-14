@@ -169,6 +169,9 @@ class AppEntry
             foreach (var app in found) output.WriteLine(app.Key + "\t" + app.Value);
     }
 
+    // What opens it, or null when it is not on this PC.
+    public string Where { get { return startApps == null && Target.StartsWith("app:") ? null : Resolve(); } }
+
     string Resolve()
     {
         if (!Target.StartsWith("app:")) return Target;
@@ -182,7 +185,7 @@ class AppEntry
         if (path == null) { ReadStartMenu(); path = Resolve(); }   // installed after the home screen started
         if (path == null) throw new Exception("Not found in the Start menu");
         if (BarWindow.BringBackApp(path)) return;
-        // Opened directly, not through explorer.exe, which would make Windhawk show its progress window.
+        // Opened directly and not through explorer.exe, which some programs that change Windows react to.
         Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
     }
 
@@ -382,12 +385,15 @@ static class Program
             if (mode == "--undo") { Undo(); return 0; }
             if (mode == "--preview")
             {
-                // --preview picture.png home|cards|games|page|edit|tray|side|side2|bar|apps|apps=query|menu0..menu9|guide0..guide3 background.jpg
+                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("en-GB");   // the pictures are the same from any PC
+                // --preview picture.png home|cards|games|page|edit|tray|side|side2|bar|apps|apps=query|desk|menu0..menu12|guide0..guide4 background.jpg
                 // "guest-" before the view shows it as on a PC without KB.Setup.
                 Ui.Still = true;
                 if (args[2].StartsWith("guest-")) { Lights.Pretend = true; args[2] = args[2].Substring(6); }
                 // Two numbers after the background make it another screen size.
                 var w = new HomeWindow(dir, args.Length > 5 ? int.Parse(args[4]) : 2560, args.Length > 5 ? int.Parse(args[5]) : 1440);
+                // A style and a colon before the view: "Pearl:desk".
+                if (args[2].Contains(":")) { Look.Set(Look.WholeStyle(args[2].Split(':')[0])); args[2] = args[2].Split(':')[1]; }
                 w.Preview(args[2]);
                 Window shown = w;
                 if (args[2].StartsWith("side") || args[2].StartsWith("menu") || args[2].StartsWith("guide"))
@@ -404,7 +410,7 @@ static class Program
                 if (args[2].StartsWith("menu") || args[2].StartsWith("guide"))
                 {
                     MenuWindow m = args[2][0] == 'g' ? new MenuWindow(w, true) : w.Menu;
-                    m.Select(int.Parse(args[2].Substring(args[2].Length - 1)));
+                    m.Select(int.Parse(args[2].TrimStart("menuguid".ToCharArray())));
                     var panel = (UIElement)m.Content;
                     m.Content = null;
                     shown = new Window { Content = new Grid { Width = m.Width, Height = m.Height, Children = { panel } } };
@@ -430,8 +436,9 @@ static class Program
                     w.Bar.Fill();
                     var panel = (UIElement)w.Bar.Content;
                     w.Bar.Content = null;
-                    shown = new Window { Content = new Grid { Width = 1300, Height = 70, Children = { panel } } };
+                    shown = new Window { Content = new Grid { Width = Look.Text("barShape") == "Full width" ? SystemParameters.PrimaryScreenWidth : 1300, Height = 110, Children = { panel } } };
                 }
+                if (args[2] == "desk") w.Dress();   // the home screen with the bar and the line at the top
                 var root = (Grid)shown.Content;
                 shown.Content = null;
                 Size size = new Size(root.Width, root.Height);

@@ -86,6 +86,9 @@ static class Tests
         Is(row(new[] { "Steam", "Discord", "Microsoft Edge", "Google Chrome" }), "Steam | app:Steam;Chrome | app:Google Chrome;Discord | app:Discord", "apps on a new PC");
         Is(row(new[] { "Microsoft Edge" }), "Edge | app:Microsoft Edge", "only Edge");
         Is(row(new string[0]), "Files | explorer.exe | explorer.exe", "nothing found");
+        Is(row(new[] { "Deezer", "Firefox", "Playnite", "Microsoft Teams", "TIDAL", "Qobuz" }), "Playnite | app:Playnite;Firefox | app:Firefox;Teams | app:Microsoft Teams;TIDAL | app:TIDAL;Deezer | app:Deezer", "other people's apps");
+        Is(MediaVolume.IsPlayer("applemusic") && MediaVolume.IsPlayer("Spotify") && !MediaVolume.IsPlayer("Discord"), true, "what plays music");
+        Is(Played.Day(new DateTime(2020, 3, 4), true) + ", " + Played.Day(new DateTime(2020, 3, 4), false), "March 4, 2020, 4 March 2020", "the month first or last");
     }
 
     static void Looks()
@@ -161,7 +164,7 @@ static class Tests
                             List<Spot> all = Board.Of(null, surface, (string)l.Value["screens"], (string)l.Value["strip"], cols, rows);
                             Is(all.All(s => Cells.Free(all, s, cols, rows) && Widgets.Find(s.Kind) != null), true, what + " fits");
                             Is(all.Select(s => s.Kind).Distinct().Count(), all.Count, what + " has nothing twice");
-                            if (cols >= 12 && rows >= 5 && surface != "strip" && l.Key != "Zen" && l.Key != "Minimal" && l.Key != "Console")
+                            if (cols >= 12 && rows >= 5 && surface != "strip" && l.Key != "Zen" && l.Key != "Clean" && l.Key != "Minimal" && l.Key != "Console")
                                 Is(all.Sum(s => s.W * s.H), cols * rows, what + " fills the screen");
                         }
             Is(Look.Layouts.Values.Select(v => string.Join("|", v.Values)).Distinct().Count(), Look.Layouts.Count, "no two layouts are the same");
@@ -306,6 +309,67 @@ static class Tests
         Is(BarWindow.Fits("", "", "", ""), 0, "nothing known");
     }
 
+    // A style is a whole start. It is found again by its name, can be taken back at once, and changes nothing that is personal.
+    static void StylesAndBar()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Look.Load(dir);
+            Is(Look.Style, "Console", "the standard is the first style");
+            foreach (string name in Look.Styles.Keys)
+            {
+                Look.Set(Look.WholeStyle(name));
+                Is(Look.Style, name, "style " + name); Is(Look.Styles[name].Keys.OrderBy(k => k).SequenceEqual(Look.Styles["Console"].Keys.OrderBy(k => k)), true, name + " says something about everything");
+                Is(Look.Themes.Any(t => t.Name == Look.Text("theme")), true, name + " has a theme there is");
+            }
+            Look.Use(null); Look.Set("theme", "Ocean"); Look.SetPrivate("barPins", "A | app:A"); Look.Set(Look.WholeStyle("Pearl"));
+            Is(Look.Text("barShow") + Look.Private("barPins"), "AlwaysA | app:A", "the apps on the bar stay");
+            Look.Undo(); Is(Look.Text("theme") + Look.Text("barShow") + Look.On("topLine"), "OceanWith the app menuFalse", "a style is taken back in one step");
+            Look.Set("barSize", "Large"); Is(Look.Style, "My own", "a changed style");
+        }
+        finally { Directory.Delete(dir, true); }
+
+        Func<int, int, string[], bool, string> tiles = (pins, count, from, group) => string.Join(" ", BarWindow.Tiles(pins, count, (p, w) => from[w] == "p" + p, w => from[w], group).Select(t => t.Key + ":" + string.Join(",", t.Value)));
+        Is(tiles(0, 3, new[] { "a", "a", "b" }, false), "-1:0 -1:1 -1:2", "each window by itself");
+        Is(tiles(0, 3, new[] { "a", "b", "a" }, true), "-1:0,2 -1:1", "one icon for each program");
+        Is(tiles(2, 4, new[] { "a", "p1", "p1", "a" }, false), "0: 1:1,2 -1:0 -1:3", "kept apps come first and gather their windows");
+        Is(tiles(1, 2, new[] { "", "" }, true), "0: -1:0 -1:1", "unknown programs are not mixed");
+        Is(BarWindow.Size(0) > 1.59 && BarWindow.Size(50) < 1.5 && BarWindow.Size(50) > 1.3 && BarWindow.Size(100) == 1 && BarWindow.Size(999) == 1, true, "icons grow near the mouse");
+    }
+
+    static void Helpers()
+    {
+        var was = System.Threading.Thread.CurrentThread.CurrentCulture;
+        System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        try
+        {
+            foreach (var s in new[] { "2+2=4", "2 + 3 * 4=14", "(2+3)*4=20", "0,1+0,2=0.3", "0.1+0.2=0.3", "10/4=2.5", "2^10=1,024", "200*15%=30", "-5+3=-2", "2*-3=-6", "-2^2=-4", "1200*12=14,400", "7\u00d78=56", "1/0=", "2+=", "2+2)=", "hello=", "7zip=", "2026=", "-5=", "1.2.3+1=", "()+1=", "\u0665+1=" })
+            {
+                int at = s.LastIndexOf('=');
+                Is(Sum.Of(s.Substring(0, at)) ?? "", s.Substring(at + 1), "sum " + s);
+            }
+            Is(Sum.Of("5*3="), "15", "with an equals sign");
+            Is(Sum.Of(new string('(', 150) + "1" + new string(')', 49) + "+"), null, "unclosed brackets");
+        }
+        finally { System.Threading.Thread.CurrentThread.CurrentCulture = was; }
+        Is(AppsWindow.WebSearch("DuckDuckGo", "a b&c"), "https://duckduckgo.com/?q=a%20b%26c", "searching the web");
+        Is(LocalNames.Of("shell:Downloads") != "" && LocalNames.Of("@shell32.dll,-22067") != "", true, "Windows' own names");
+        Is(LocalNames.Of("") + LocalNames.Of("shell:NoSuchFolder") + LocalNames.Of("@nofile.dll,-1"), "", "names that are not there");
+        // Sleeping after a while
+        DateTime now = new DateTime(2026, 1, 1); int slept = 0; string said = "";
+        Action off = Rest.Off; Func<DateTime> clock = Rest.Now; Action<string> say = Rest.Say;
+        Rest.Now = () => now; Rest.Off = delegate { slept++; }; Rest.Say = t => said += "!";
+        Rest.SleepIn(30); Rest.StayAwake(60); Is(Rest.SleepText + ", " + Rest.AwakeText, "In 30 min, 1 h more", "the time that is left");
+        now = now.AddMinutes(29.5); Rest.Look(); Rest.Look(); Is(slept + said, "0!", "told once, a minute before");
+        now = now.AddMinutes(1); Rest.Look(); Rest.Look(); Is(slept + Rest.SleepText + Rest.AwakeText, "1OffOff", "sleeps once, and is done with it");
+        Rest.SleepIn(15); now = now.AddHours(9); Rest.Look(); Is(slept + Rest.SleepText, "1Off", "not again right after the PC was woken");
+        Rest.StayAwake(60); now = now.AddMinutes(61); Rest.Look(); Is(Rest.AwakeText, "Off", "awake for an hour");
+        Rest.StayAwake(-1); now = now.AddDays(3); Rest.Look(); Is(Rest.AwakeText, "Until switched off", "awake until it is switched off"); Rest.StayAwake(0);
+        Rest.Off = off; Rest.Now = clock; Rest.Say = say;
+    }
+
     static void News()
     {
         // Signed once with a key that was thrown away.
@@ -324,7 +388,7 @@ static class Tests
     static int Main()
     {
         Ui.Still = true;
-        Boards(); Pads(); ShopFiles(); First(); Looks(); Layouts(); Heard(); Widgetry(); News(); Minimised(); RowOfApps(); FontChoice(); WallpaperFolders();
+        Boards(); Pads(); ShopFiles(); First(); Looks(); Layouts(); Heard(); Widgetry(); News(); Minimised(); RowOfApps(); FontChoice(); WallpaperFolders(); StylesAndBar(); Helpers();
         Is(NetworkWidget.Speed(12500000), "100 Mb/s", "network speed");
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed;

@@ -145,6 +145,7 @@ class HomeWindow : DesktopWindow
     enum Zone { Row, Bar, Cards }   // which part the keys and the controller move in
     const double PageWidth = 118;
     readonly TextBlock[] pages = new TextBlock[3];
+    readonly Border said = new Border();   // what the home screen reports, for a few seconds
     readonly Grid views = new Grid { Height = 48 };
     readonly Border tabs;
     readonly StackPanel time = new StackPanel(), middleTime = new StackPanel();
@@ -300,9 +301,11 @@ class HomeWindow : DesktopWindow
 
         BuildMusic(root);
 
-        message.FontSize = 20; message.HorizontalAlignment = HorizontalAlignment.Center;
-        message.VerticalAlignment = VerticalAlignment.Top; message.Margin = new Thickness(0, 70, 0, 0);
-        root.Children.Add(message);
+        message.FontSize = 18;
+        said.Child = message; said.Padding = new Thickness(22, 11, 22, 12); said.BorderThickness = new Thickness(1); said.BorderBrush = Ui.Edge; said.Background = Ui.Panel; said.Visibility = Visibility.Collapsed; said.IsHitTestVisible = false;
+        said.HorizontalAlignment = HorizontalAlignment.Center; said.VerticalAlignment = VerticalAlignment.Top;
+        System.Windows.Documents.TextElement.SetForeground(said, Ui.Fore);
+        root.Children.Add(Ui.Round(said, 23));
 
         Frame = new Grid { ClipToBounds = true };
         Frame.Children.Add(root);
@@ -319,14 +322,14 @@ class HomeWindow : DesktopWindow
         AddItem(click, "Close home screen", delegate { UserQuit = true; Close(); });
         ContextMenu = click;
 
-        clearMessage.Tick += delegate { clearMessage.Stop(); message.Text = ""; foreach (SideWindow s in Sides) s.Message.Text = ""; };
+        clearMessage.Tick += delegate { clearMessage.Stop(); message.Text = ""; said.Visibility = Visibility.Collapsed; foreach (SideWindow s in Sides) s.Message.Text = ""; };
         KeyDown += OnKey;
-        MouseWheel += delegate(object s, MouseWheelEventArgs e) { if (view == View.Widgets) return; Go(Zone.Row); Sounds.Play("move"); Row.Move(e.Delta < 0 ? 1 : -1); };
+        MouseWheel += delegate(object s, MouseWheelEventArgs e) { if (view == View.Widgets) return; Go(Zone.Row); if (Bare) return; Sounds.Play("move"); Row.Move(e.Delta < 0 ? 1 : -1); };
         Arrange(); Tick();
         try { FirstRun.Write(dir); } catch (Exception e) { Say("Could not make the list of apps: " + e.Message); }
         Reload(); Show(View.Home);
         Look.Changed += async delegate { try { await lights.Wear(false); } catch (Exception) { } };   // not running: it gets it the next time
-        Look.Changed += delegate { Arrange(); Tick(); RefreshMusic(); foreach (SideWindow s in Sides) s.Arrange(); };
+        Look.Changed += delegate { bottomBar.Renew(); Arrange(); Go(Zone.Row); Tick(); RefreshMusic(); foreach (SideWindow s in Sides) s.Arrange(); };
         lights.Appeared += SyncAll;
         lights.Changed += SyncRoom;
         SyncRoom();
@@ -355,7 +358,9 @@ class HomeWindow : DesktopWindow
 
         bool centre = Look.Text("align") == "Centre", right = Look.Text("align") == "Right", middle = Look.Text("place") == "Middle";
         string what = Look.Text("middle"), clocks = Look.Text("clock"), tiles = Look.Text("tiles");
-        double tile = tiles == "Small" ? 156 : tiles == "Large" ? 268 : 208, card = Math.Round(Math.Max(250, Math.Min(540, height - 544 - tile)));
+        // A bar that is always there takes its place from the top or the bottom.
+        double foot = bottomBar.Foot / Fit, head = bottomBar.Head / Fit, low = Math.Max(0, foot - 36), high = Math.Max(0, head - 36);
+        double tile = tiles == "Small" ? 156 : tiles == "Large" ? 268 : 208, card = Math.Round(Math.Max(250, Math.Min(540, height - 544 - tile - low - high)));
         double from = centre ? 0.5 : right ? 1 : 0;
         apps.Resize(width, tile, tile, from);
         games.Resize(width, 236, 346, 0);
@@ -364,13 +369,15 @@ class HomeWindow : DesktopWindow
         // On the right everything is mirrored: the pages and the time change places as well.
         clock.FontSize = 58 * Fonts.ClockSize;
         time.HorizontalAlignment = clock.HorizontalAlignment = date.HorizontalAlignment = right ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        time.Margin = new Thickness(right ? Strip.Inset : 0, Fonts.ClockSize > 1 ? 30 : 46, right ? 0 : Strip.Inset, 0);
+        time.Margin = new Thickness(right ? Strip.Inset : 0, (Fonts.ClockSize > 1 ? 30 : 46) + high, right ? 0 : Strip.Inset, 0);
         tabs.HorizontalAlignment = musicPanel.HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left;
-        tabs.Margin = new Thickness(right ? 0 : Strip.Inset, 56, right ? Strip.Inset : 0, 0);
-        musicPanel.Margin = new Thickness(right ? 0 : Strip.Inset - 3, 0, right ? Strip.Inset - 3 : 0, 78);
+        tabs.Margin = new Thickness(right ? 0 : Strip.Inset, 56 + high, right ? Strip.Inset : 0, 0);
+        musicPanel.Margin = new Thickness(right ? 0 : Strip.Inset - 3, 0, right ? Strip.Inset - 3 : 0, foot > 0 ? foot + 42 : 78);
+        barArea.Margin = new Thickness(0, 0, 0, foot > 0 ? foot + 26 : 62);
+        said.Margin = new Thickness(0, 62 + high, 0, 0);
         hello.HorizontalAlignment = appName.HorizontalAlignment = strip.HorizontalAlignment = edge;
         stage.VerticalAlignment = middle && view == View.Home ? VerticalAlignment.Center : VerticalAlignment.Bottom;
-        stage.Margin = new Thickness(0, middle && view == View.Home ? 60 : 0, 0, middle && view == View.Home ? 0 : Look.On("buttons") || Look.On("music") || view != View.Home ? 200 : 110);
+        stage.Margin = new Thickness(0, middle && view == View.Home ? 60 : 0, 0, middle && view == View.Home ? 0 : Look.On("buttons") || Look.On("music") || view != View.Home ? 200 + low : Math.Max(110, foot + 60));
         apps.Margin = new Thickness(0, what == "Nothing" || Look.On("names") ? 0 : 20, 0, 0);   // the name is what keeps the rows apart
         time.Visibility = clocks == "Corner" || clocks == "Centre" && view != View.Home ? Visibility.Visible : Visibility.Collapsed;
         middleTime.Visibility = clocks == "Centre" && view == View.Home ? Visibility.Visible : Visibility.Collapsed;
@@ -379,10 +386,10 @@ class HomeWindow : DesktopWindow
         // With games or widgets below there is no room for the big clock, so it becomes a small one at the top.
         bool full = what == "Games" || what == "Widgets" && strip.Any;
         bigClock.FontSize = (full ? 58 : 150) * Fonts.ClockSize; bigDate.FontSize = full ? 19 : 28; bigDate.Margin = new Thickness(0, full ? -4 : -14, 0, 0);
-        middleTime.Margin = new Thickness(0, full ? time.Margin.Top : height * (middle ? 0.1 : 0.2), 0, 0);
+        middleTime.Margin = new Thickness(0, full ? time.Margin.Top : height * (middle ? 0.1 : 0.2) + high, 0, 0);
         tabs.Visibility = view == View.Home && !Look.On("tabs") ? Visibility.Collapsed : Visibility.Visible;
         bool page = HasWidgetPage;
-        if (page) { board.Fill(width - 2 * Strip.Inset, height - 356, 1); board.Margin = new Thickness(Strip.Inset, 166, 0, 0); }
+        if (page) { board.Fill(width - 2 * Strip.Inset, height - 356 - low - high, 1); board.Margin = new Thickness(Strip.Inset, 166 + high, 0, 0); }
         views.Width = PageWidth * ((int)Last + 1);
         ((UIElement)pages[2].Parent).Visibility = page ? Visibility.Visible : Visibility.Collapsed;
         FillBar();
@@ -514,6 +521,7 @@ class HomeWindow : DesktopWindow
         Say("Ctrl+Alt+M opens the control menu. The guide is there too, under System.");
     }
     public int GameCount { get { return games.Items.Count; } }
+    public void Rearrange() { Arrange(); }
     public void ReloadApps() { Reload(); }
     public void ReloadAll() { gamesLoaded = false; Reload(); LoadGames(); }
 
@@ -650,7 +658,7 @@ class HomeWindow : DesktopWindow
         try
         {
             apps.Fill(FromFile(Path.Combine(dir, "apps.txt"), Problems));
-            if (apps.Items.Count == 0) Say("No apps yet. Add some in the menu, under Apps.");
+            if (apps.Items.Count == 0 && Look.On("row")) Say("No apps yet. Add some in the menu, under Apps.");
         }
         catch (Exception e) { Say("Could not read apps.txt: " + e.Message); }
     }
@@ -701,7 +709,6 @@ class HomeWindow : DesktopWindow
         if (changed) Arrange(); else SetView();
         Ui.To(pageMark, TranslateTransform.XProperty, PageWidth * (int)next, IsLoaded);
         for (int i = 0; i < 3; i++) pages[i].Foreground = i == (int)next ? Ui.Ink : Ui.Soft;
-        Ui.To(shade, OpacityProperty, next == View.Games ? 1 : 0.5, IsLoaded);
         if (changed && IsLoaded) Ui.Arrive(next == View.Widgets ? (FrameworkElement)board : stage);
         Go(Zone.Row);
     }
@@ -710,13 +717,17 @@ class HomeWindow : DesktopWindow
     {
         bool home = view == View.Home;
         Func<bool, Visibility> when = yes => yes ? Visibility.Visible : Visibility.Collapsed;
-        apps.Visibility = when(home);
+        apps.Visibility = when(home && Look.On("row"));
         hello.Visibility = when(home && Look.On("greeting"));
-        appName.Visibility = when(home && Look.On("names"));
+        appName.Visibility = when(home && Look.On("names") && Look.On("row"));
         shelf.Visibility = when(home && Look.Text("middle") == "Games" && shelf.Items.Count > 0);
         strip.Visibility = when(home && Look.Text("middle") == "Widgets");
         board.Visibility = when(view == View.Widgets);
         title.Visibility = play.Visibility = games.Visibility = when(view == View.Games);
+        // The dark edges are there for the text. A page with nothing on it shows the wallpaper as it is.
+        bool empty = !Look.On("row") && Look.Text("middle") == "Nothing" && !Look.On("greeting") && !Look.On("tabs") && Look.Text("clock") == "Hidden" && !Look.On("buttons") && !Look.On("music");
+        Ui.To(shade, OpacityProperty, view == View.Games ? 1 : home && empty ? 0 : 0.5, IsLoaded);
+        Ui.To(Shade, OpacityProperty, home && empty ? 0 : 1, IsLoaded);
         barArea.Visibility = when(!home || Look.On("buttons"));
         if (Handle != IntPtr.Zero) SyncBoards();
     }
@@ -737,6 +748,26 @@ class HomeWindow : DesktopWindow
         if (what == "home" && Look.On("music")) { song.Text = "Example song"; artist.Text = "Example artist"; playGlyph.Text = "\uE769"; cover.Background = Ui.Accent; musicPanel.Visibility = Visibility.Visible; }
     }
 
+    public void Dress()
+    {
+        var all = (Grid)Content;
+        bottomBar.Fill();
+        bool top = Look.Text("barPlace") == "Top", wide = Look.Text("barShape") == "Full width";
+        string side = Look.Text("barSide");
+        double head = 0;
+        Action<Window, HorizontalAlignment, VerticalAlignment, Thickness> put = (w, x, y, m) =>
+        {
+            var part = (FrameworkElement)w.Content;
+            w.Content = null;
+            part.HorizontalAlignment = x; part.VerticalAlignment = y; part.Margin = m;
+            Fonts.Wear(part); System.Windows.Documents.TextElement.SetForeground(part, Ui.Fore);
+            all.Children.Add(part);
+        };
+        if (Look.On("topLine")) { var line = new TopLine(this, bottomBar); line.Example("Photos"); head = TopLine.High; put(line, HorizontalAlignment.Stretch, VerticalAlignment.Top, new Thickness(0)); }
+        double gap = wide ? 0 : 4;
+        put(bottomBar, wide ? HorizontalAlignment.Stretch : side == "Left" ? HorizontalAlignment.Left : side == "Right" ? HorizontalAlignment.Right : HorizontalAlignment.Center, top ? VerticalAlignment.Top : VerticalAlignment.Bottom, new Thickness(gap, top ? head + gap : 0, gap, top ? 0 : gap));
+    }
+
     void Picked(Item item) { if (item == Row.Current) Present(); }
 
     // Shows what is selected: its name, its colour and its picture. On the home page the wallpaper stays
@@ -744,9 +775,10 @@ class HomeWindow : DesktopWindow
     void Present()
     {
         bool home = view == View.Home;
-        Item item = home && zone == Zone.Cards ? shelf.Current : Row.Current;
+        bool bare = Bare;
+        Item item = bare ? null : home && zone == Zone.Cards ? shelf.Current : Row.Current;
         appName.Text = zone == Zone.Cards ? "Apps" : item == null ? "No apps yet" : item.Label;
-        if (item == shown && item != null) return;
+        if (item == shown && (item != null || bare)) return;
         shown = item;
         if (!home)
         {
@@ -758,7 +790,13 @@ class HomeWindow : DesktopWindow
             heading.BeginAnimation(OpacityProperty, null);
             heading.Opacity = item != null && item.Logo != null && IsLoaded ? 0 : 1;
         }
-        if (item == null) return;
+        if (item == null)
+        {
+            if (!bare) return;
+            foreach (GradientStop stop in new[] { glow, glowEdge, beam, beamEdge }) Fade(stop, Colors.Transparent);
+            ShowArt(null);
+            return;
+        }
         Tint(item);
         ShowArt(item);
     }
@@ -845,7 +883,7 @@ class HomeWindow : DesktopWindow
 
     public void Say(string text)
     {
-        message.Text = text;
+        message.Text = text; said.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible;
         foreach (SideWindow s in Sides) s.Message.Text = text;
         clearMessage.Stop(); clearMessage.Start();
     }
@@ -901,9 +939,12 @@ class HomeWindow : DesktopWindow
         try { await lights.Refresh(); } catch (Exception) { }   // not running: the menu says so
     }
 
+    // The home page without its row of apps: there is nothing to go through.
+    bool Bare { get { return view == View.Home && zone == Zone.Row && !Look.On("row"); } }
+
     void MoveX(int step)
     {
-        if (view == View.Widgets && zone != Zone.Bar) return;
+        if (view == View.Widgets && zone != Zone.Bar || Bare) return;
         Sounds.Play("move");
         if (zone == Zone.Bar) { button = (button + step + buttons.Count) % buttons.Count; Go(Zone.Bar); }
         else if (zone == Zone.Cards) { shelf.Move(step); Present(); }
@@ -923,6 +964,7 @@ class HomeWindow : DesktopWindow
     {
         if (zone == Zone.Bar) { Sounds.Play("open"); buttons[button].Item3(); }
         else if (zone == Zone.Cards) shelf.Open();
+        else if (Bare) appMenu.Open();
         else if (view != View.Widgets) Row.Open();
     }
 
@@ -1013,12 +1055,13 @@ class HomeWindow : DesktopWindow
         Every(3, delegate { if (Shown("notices")) notices.Refresh(); });
         Every(1, SyncBoards);
         Every(5, RefreshLights);   // picks up changes made in the KB.Setup app
-        Dispatcher.BeginInvoke(new Action(delegate { LoadGames(); appMenu.Refresh(); if (File.Exists(FirstRun.GuideFile(dir))) OpenGuide(); }), DispatcherPriority.ApplicationIdle);
+        Dispatcher.BeginInvoke(new Action(delegate { LoadGames(); appMenu.Refresh(); bottomBar.Renew(); if (File.Exists(FirstRun.GuideFile(dir))) OpenGuide(); }), DispatcherPriority.ApplicationIdle);
         WindowsKey.Start(appMenu.Toggle);
         if (!Native.RegisterHotKey(Handle, 1, 0x4003, 0x4D)) Say("Another program uses Ctrl+Alt+M, so it will not open the menu");
         System.Windows.Interop.HwndSource.FromHwnd(Handle).AddHook(HotKey);
         SyncSide();
         bottomBar.Start();
+        Rest.Say = Say;
         WatchUpdates();
         Closed += delegate { bottomBar.Stop(); };
         // A monitor that changes mode or input disappears for a moment and causes several of these. Wait until it is over.
@@ -1034,7 +1077,7 @@ class HomeWindow : DesktopWindow
     }
 
     // Windows moves this window to another screen when the main one is gone, and does not move it back.
-    void ReturnHome() { Cover(new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)); Arrange(); }
+    void ReturnHome() { bottomBar.Renew(); Cover(new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight)); Arrange(); }
 
     // Shows widgets on every other screen that is connected.
     void SyncSide()

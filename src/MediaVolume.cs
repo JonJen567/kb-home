@@ -77,13 +77,18 @@ static class PlayerVolume
     }
 }
 
-// The volume of Spotify and web browsers only. Moves the slider inside the player where that is possible, and the
+// The volume of music players and web browsers only. Moves the slider inside the player where that is possible, and the
 // program's volume in Windows otherwise. Games, calls and everything else keep theirs.
 static class MediaVolume
 {
-    // Also in KB.Setup's helper\Helper.cs, for the Music lights.
+    // Also in KB.Setup's games.rs, for the Music lights and the game modes.
     static readonly HashSet<string> Programs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        { "Spotify", "chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "zen", "arc" };
+    {
+        "chrome", "msedge", "firefox", "opera", "opera_gx", "brave", "vivaldi", "zen", "arc", "librewolf", "waterfox", "floorp", "chromium", "thorium",
+        "Spotify", "AppleMusic", "iTunes", "TIDAL", "Deezer", "Amazon Music", "Qobuz", "YouTube Music", "youtube-music", "foobar2000", "MusicBee", "AIMP", "winamp",
+        "vlc", "wmplayer", "Microsoft.Media.Player", "Plexamp", "Cider"
+    };
+    public static bool IsPlayer(string program) { return Programs.Contains(program); }
 
     public static bool Playing;
 

@@ -71,7 +71,7 @@ static class WindowsKey
 // The app menu: search and every app, in the look of the home screen. Opens with the Windows key.
 class AppsWindow : Window
 {
-    class Tile { public string Name, Path; public Action Run; public Border Box; }
+    class Tile { public string Name, Path; public Action Run; public Border Box; public string App; }   // App: its name in the Start menu
 
     readonly HomeWindow home;
     readonly TextBox search = new TextBox { FontSize = 22, Foreground = Ui.Fore, CaretBrush = Ui.Fore, Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
@@ -79,7 +79,12 @@ class AppsWindow : Window
     readonly TextBlock hint = new TextBlock { FontSize = 15, Opacity = 0.65, Margin = new Thickness(4, 16, 0, 0) };
     readonly WrapPanel area = new WrapPanel();
     readonly ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false };
-    readonly List<Tile> windows;
+    List<Tile> windows = new List<Tile>();
+    readonly Border frame;
+    readonly System.Windows.Controls.Primitives.Popup choices = new System.Windows.Controls.Primitives.Popup { AllowsTransparency = true, StaysOpen = false, Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint };
+    readonly StackPanel options = new StackPanel();
+    string dress = "";
+    double inner = 972;   // how wide the list is
     List<Tile> favourites = new List<Tile>(), all = new List<Tile>(), shown = new List<Tile>();
     Tile chosen;
     string listed = "";
@@ -108,7 +113,7 @@ class AppsWindow : Window
         line.Children.Add(glyph); line.Children.Add(field);
         var box = new Border { Height = 60, Padding = new Thickness(24, 0, 24, 0), Background = Ui.Groove, BorderBrush = Ui.Edge, BorderThickness = new Thickness(1), Cursor = Cursors.IBeam, Child = line };
         Ui.Round(box, 30);
-        box.MouseLeftButtonUp += delegate { search.Focus(); };
+        box.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; search.Focus(); };
         System.Windows.Automation.AutomationProperties.SetName(search, "Search apps");
         Border power = HomeWindow.Click(HomeWindow.RoundButton(new TextBlock { Text = "\uE7E8" }, 60), "Power", delegate { home.Menu.Open("Power"); });
         power.Margin = new Thickness(14, 0, 0, 0);
@@ -120,9 +125,11 @@ class AppsWindow : Window
         DockPanel.SetDock(top, Dock.Top); DockPanel.SetDock(hint, Dock.Bottom);
         scroll.Content = area;
         body.Children.Add(top); body.Children.Add(hint); body.Children.Add(scroll);
-        Content = Ui.Round(new Border { Padding = new Thickness(32), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = body }, 36);
-
-        windows = Windows.Select(w => MakeTile(w[0], w[2], null, delegate { Process.Start(new ProcessStartInfo(w[3]) { UseShellExecute = true }); }, w[1])).ToList();
+        Content = frame = Ui.Round(new Border { Padding = new Thickness(32), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = body }, 36);
+        // When it fills the screen, a click beside the apps closes it.
+        frame.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { if (Full && !e.Handled) Hide(); };
+        choices.Child = Ui.Round(new Border { Padding = new Thickness(6), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = options }, 16);
+        System.Windows.Documents.TextElement.SetForeground(choices.Child, Ui.Fore); Fonts.Wear((FrameworkElement)choices.Child);
         search.TextChanged += delegate { Filter(); };
         PreviewKeyDown += OnKey;
         Deactivated += delegate { Hide(); };
@@ -131,28 +138,31 @@ class AppsWindow : Window
         WindowsKey.Enabled = OnWindowsKey;
     }
 
-    // Folders and parts of Windows: name, sign, other words to find it by, and what to open. The first twelve always show, the rest when searched for.
+    // Folders and parts of Windows: name, sign, other words to find it by, what to open, and where Windows has its own name
+    // for it. The first twelve always show, the rest when searched for.
     static readonly string[][] Windows =
     {
-        new[] { "File Explorer", "\uEC50", "Filutforsker mapper folders", "explorer.exe" },
-        new[] { "Downloads", "\uE896", "Nedlastinger", "shell:Downloads" },
-        new[] { "Documents", "\uE8A5", "Dokumenter", "shell:Personal" },
-        new[] { "Pictures", "\uE8B9", "Bilder", "shell:My Pictures" },
-        new[] { "This PC", "\uE977", "Denne PCen disk drives", "shell:MyComputerFolder" },
-        new[] { "Recycle Bin", "\uE74D", "Papirkurv", "shell:RecycleBinFolder" },
-        new[] { "Settings", "\uE713", "Innstillinger", "ms-settings:" },
-        new[] { "Display", "\uE7F4", "Skjerm monitor Hz resolution", "ms-settings:display" },
-        new[] { "Sound", "\uE767", "Lyd audio", "ms-settings:sound" },
-        new[] { "Bluetooth", "\uE702", "Enheter devices", "ms-settings:bluetooth" },
-        new[] { "Network", "\uE774", "Nettverk wifi internet", "ms-settings:network-status" },
-        new[] { "Task Manager", "\uE9D9", "Oppgavebehandling", "taskmgr.exe" },
-        new[] { "Desktop folder", "\uE7C4", "Skrivebord", "shell:Desktop" },
-        new[] { "Videos", "\uE714", "Videoer", "shell:My Video" },
-        new[] { "Music folder", "\uE8D6", "Musikk", "shell:My Music" },
-        new[] { "Installed apps", "\uE71D", "Installerte apper uninstall avinstaller", "ms-settings:appsfeatures" },
-        new[] { "Windows Update", "\uE895", "Oppdatering", "ms-settings:windowsupdate" },
-        new[] { "Control Panel", "\uE90F", "Kontrollpanel", "control.exe" }
+        new[] { "File Explorer", "\uEC50", "folders files", "explorer.exe", "@shell32.dll,-22067" },
+        new[] { "Downloads", "\uE896", "", "shell:Downloads", "" },
+        new[] { "Documents", "\uE8A5", "", "shell:Personal", "" },
+        new[] { "Pictures", "\uE8B9", "photos", "shell:My Pictures", "" },
+        new[] { "This PC", "\uE977", "disk drives", "shell:MyComputerFolder", "" },
+        new[] { "Recycle Bin", "\uE74D", "deleted trash", "shell:RecycleBinFolder", "" },
+        new[] { "Settings", "\uE713", "", "ms-settings:", "" },
+        new[] { "Display", "\uE7F4", "screen monitor Hz resolution", "ms-settings:display", "" },
+        new[] { "Sound", "\uE767", "audio speakers microphone", "ms-settings:sound", "@mmsys.cpl,-300" },
+        new[] { "Bluetooth", "\uE702", "devices", "ms-settings:bluetooth", "" },
+        new[] { "Network", "\uE774", "wifi internet", "ms-settings:network-status", "@netcenter.dll,-1" },
+        new[] { "Task Manager", "\uE9D9", "processes", "taskmgr.exe", "@Taskmgr.exe,-32420" },
+        new[] { "Desktop folder", "\uE7C4", "", "shell:Desktop", "" },
+        new[] { "Videos", "\uE714", "", "shell:My Video", "" },
+        new[] { "Music folder", "\uE8D6", "", "shell:My Music", "" },
+        new[] { "Installed apps", "\uE71D", "uninstall remove programs", "ms-settings:appsfeatures", "shell:::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}" },
+        new[] { "Windows Update", "\uE895", "", "ms-settings:windowsupdate", "" },
+        new[] { "Control Panel", "\uE90F", "", "control.exe", "@shell32.dll,-4161" }
     };
+    static string[] local = new string[0];   // what Windows calls them on this PC
+    static void ReadLocal() { if (local.Length == 0) local = Windows.Select(w => LocalNames.Of(w[4] != "" ? w[4] : w[3].StartsWith("shell:") ? w[3] : "")).ToArray(); }
 
     // Kept as an empty marker file when switched off.
     string Marker { get { return Path.Combine(home.Folder, "windows-start-menu"); } }
@@ -177,11 +187,10 @@ class AppsWindow : Window
     public void Open()
     {
         if (late) { late = false; Fill(); }
+        Shape();
         Favourites();
         search.Text = ""; Filter();
         hint.Text = Hint;
-        Ui.Fit(this, 1040, 760);
-        Left = (SystemParameters.PrimaryScreenWidth - Width) / 2; Top = Math.Max(0, SystemParameters.PrimaryScreenHeight - Height - 74);   // just above the bar
         Ui.Appear(this); home.Bar.Raise(); Activate();
         if (Native.GetForegroundWindow() != Handle)
         {
@@ -193,6 +202,44 @@ class AppsWindow : Window
         if (all.Count == 0) Refresh();
     }
 
+    // ---- As large, in the place and with the kind of list that were chosen ----
+
+    static bool Full { get { return Look.Text("menuSize") == "Full screen"; } }
+    static bool Lines { get { return Look.Text("menuView") == "List"; } }
+    static double IconSize { get { string s = Look.Text("menuIcons"); return s == "Small" ? (Lines ? 24 : 40) : s == "Large" ? (Lines ? 44 : 76) : Lines ? 32 : 52; } }
+
+    void Shape()
+    {
+        bool small = Look.Text("menuSize") == "Compact";
+        double wide = SystemParameters.PrimaryScreenWidth, high = SystemParameters.PrimaryScreenHeight, edge = small ? 24 : 32;
+        BarWindow bar = home.Bar;
+        if (Full)
+        {
+            double k = Look.Size;
+            frame.LayoutTransform = k == 1 ? Transform.Identity : new ScaleTransform(k, k);
+            Width = wide; Height = high; Left = Top = 0;
+            inner = Math.Floor(Math.Min(1300, wide / k - 120));
+            double side = (wide / k - inner) / 2, below = bar.Above ? 40 : bar.Clear / k + 12;
+            frame.Padding = new Thickness(side, (bar.Above ? bar.Clear : bar.ClearTop) / k + 36, side, below);
+            frame.CornerRadius = new CornerRadius(0); frame.BorderThickness = new Thickness(0);
+        }
+        else
+        {
+            double w = small ? 620 : 1040, h = small ? 660 : 760;
+            frame.Padding = new Thickness(edge); frame.CornerRadius = new CornerRadius(36 * Look.Corner); frame.BorderThickness = new Thickness(1);
+            Ui.Fit(this, w, h);
+            inner = w - 2 * edge - 2;
+            string place = Look.Text("menuPlace");
+            Left = place == "Left" ? 12 : place == "Right" ? wide - Width - 12 : (wide - Width) / 2;
+            Top = Math.Max(0, bar.Above ? bar.Clear : high - Height - bar.Clear);   // just beside the bar
+        }
+        string now = inner + Look.Text("menuView") + Look.Text("menuIcons") + local.Length;
+        if (now == dress) return;
+        dress = now; listed = "";
+        windows = Windows.Select((w, i) => MakeTile(w[0], w[2] + " " + (i < local.Length ? local[i] : ""), null, delegate { Process.Start(new ProcessStartInfo(w[3]) { UseShellExecute = true }); }, w[1])).ToList();
+        if (AppEntry.StartMenuApps().Count > 0) Fill();
+    }
+
     // Reads the Start menu and draws missing icons, both in separate copies of this program.
     public async void Refresh()
     {
@@ -202,6 +249,7 @@ class AppsWindow : Window
         {
             await Task.Run(delegate
             {
+                ReadLocal();
                 AppEntry.ReadStartMenu();
                 using (Process icons = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--icons") { UseShellExecute = false })) icons.WaitForExit(60000);
             });
@@ -221,7 +269,9 @@ class AppsWindow : Window
         all = apps.Select(delegate(KeyValuePair<string, string> a)
         {
             var entry = new AppEntry { Label = a.Key, Target = a.Value };
-            return MakeTile(a.Key, a.Value, Picture(AppEntry.IconFileOf(a.Value)), entry.Launch);
+            Tile one = MakeTile(a.Key, a.Value, Picture(AppEntry.IconFileOf(a.Value)), entry.Launch);
+            one.App = a.Key;
+            return one;
         }).ToList();
         Filter();
     }
@@ -246,9 +296,9 @@ class AppsWindow : Window
     {
         if (icon == null)
         {
-            var sign = new TextBlock { Text = glyph ?? name.Substring(0, 1).ToUpper(), FontSize = 24, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var sign = new TextBlock { Text = glyph ?? name.Substring(0, 1).ToUpper(), FontSize = Math.Round(size * 0.46), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             if (glyph != null) sign.FontFamily = Ui.Icons;
-            return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(14), Background = Ui.Fill(30), Child = sign };
+            return new Border { Width = size, Height = size, CornerRadius = new CornerRadius(size * 0.27), Background = Ui.Fill(30), Child = sign };
         }
         var picture = new Image { Source = icon, Width = size, Height = size };
         RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
@@ -257,17 +307,35 @@ class AppsWindow : Window
 
     Tile MakeTile(string name, string path, ImageSource icon, Action run, string glyph = null)
     {
-        FrameworkElement face = Face(name, icon, glyph, 52);
-        var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        stack.Children.Add(face);
-        stack.Children.Add(new TextBlock { Text = name, FontSize = 15, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 12, 0, 0) });
+        double size = IconSize;
+        bool lines = Lines;
+        // As many beside each other as fit, drawn out so that no strip stays empty.
+        int across = lines ? Math.Max(1, (int)Math.Round(inner / 480)) : Math.Max(3, (int)Math.Round(inner / (size + 110)));
+        FrameworkElement face = Face(name, icon, glyph, size);
+        var text = new TextBlock { Text = name, FontSize = 15, TextAlignment = lines ? TextAlignment.Left : TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = lines ? new Thickness(14, 0, 0, 0) : new Thickness(0, 12, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        FrameworkElement all;
+        if (lines)
+        {
+            var row = new DockPanel();
+            DockPanel.SetDock(face, Dock.Left);
+            row.Children.Add(face); row.Children.Add(text);
+            all = row;
+        }
+        else
+        {
+            var stack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(face); stack.Children.Add(text);
+            all = stack;
+        }
         var tile = new Tile { Name = name, Path = path, Run = run };
-        tile.Box = new Border { Width = 156, Height = 124, Margin = new Thickness(3), Padding = new Thickness(8, 0, 8, 0), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = stack };
-        Ui.Round(tile.Box, 20);
+        double gap = lines ? 1 : 3;
+        tile.Box = new Border { Width = Math.Floor(inner / across) - 2 * gap, Height = lines ? size + 16 : size + 72, Margin = new Thickness(gap), Padding = new Thickness(lines ? 10 : 8, 0, 8, 0), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = all };
+        Ui.Round(tile.Box, lines ? 12 : 20);
         tile.Box.ToolTip = name;
         System.Windows.Automation.AutomationProperties.SetName(tile.Box, name);
         tile.Box.MouseMove += delegate { if (chosen != tile) Choose(tile, false); };
-        tile.Box.MouseLeftButtonUp += delegate { Launch(tile); };
+        tile.Box.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Launch(tile); };
+        tile.Box.MouseRightButtonUp += delegate { Offer(tile); };
         return tile;
     }
 
@@ -299,23 +367,72 @@ class AppsWindow : Window
         shown = new List<Tile>();
         if (query == "")
         {
-            if (favourites.Count > 0) { Heading("Home screen"); Add(favourites); }
-            Heading("Folders and Windows"); Add(windows.Take(12).ToList());
-            Heading("All apps"); Add(all);
+            List<Tile> recent = Look.On("menuRecent") ? Recent() : new List<Tile>();
+            HashSet<string> hidden = Hidden();
+            if (recent.Count > 0) { Heading("Used last"); Add(recent); }
+            if (Look.On("menuHome") && favourites.Count > 0) { Heading("Home screen"); Add(favourites); }
+            if (Look.On("menuFolders")) { Heading("Folders and Windows"); Add(windows.Take(12).ToList()); }
+            if (Look.On("menuAll")) { Heading("All apps"); Add(all.Where(t => !hidden.Contains(t.Name)).ToList()); }
         }
         else
         {
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string sum = Sum.Of(query), web = Look.Text("menuWeb");
+            if (sum != null) Add(new List<Tile> { MakeTile("= " + sum, "", null, delegate { Clipboard.SetText(sum); home.Say("Copied " + sum); }, "\uE8EF") });
             Add(favourites.Concat(windows).Concat(all).Where(t => names.Add(t.Name)).Select(t => Tuple.Create(Score(t.Name, t.Path, query), t))
                 .Where(t => t.Item1 >= 0).OrderBy(t => t.Item1).ThenBy(t => t.Item2.Name.Length).Select(t => t.Item2).ToList());
             if (query.Length > 1) Add(home.Menu.Find(query).Select(f => MakeTile(f.Item1 + ": " + f.Item2, "", null, delegate { home.Menu.Open(f.Item1, f.Item2); }, "\uE713")).ToList());
             Add(new List<Tile> { MakeTile("Search files", "", null, delegate { Process.Start(new ProcessStartInfo("search-ms:query=" + Uri.EscapeDataString(query)) { UseShellExecute = true }); }, "\uE8B7") });
+            if (web != "Off" && sum == null) Add(new List<Tile> { MakeTile("Search with " + web, "", null, delegate { Process.Start(new ProcessStartInfo(WebSearch(web, query)) { UseShellExecute = true }); }, "\uE774") });
         }
         scroll.ScrollToTop();
         Choose(shown.FirstOrDefault(), false);
     }
 
-    void Heading(string text) { area.Children.Add(new TextBlock { Text = text, Width = 960, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Ui.Soft, Margin = new Thickness(10, area.Children.Count == 0 ? 0 : 18, 0, 8) }); }
+    public static string WebSearch(string with, string query) { return (with == "Bing" ? "https://www.bing.com/search?q=" : with == "DuckDuckGo" ? "https://duckduckgo.com/?q=" : "https://www.google.com/search?q=") + Uri.EscapeDataString(query); }
+
+    // ---- Apps used last, and those someone does not want to see ----
+
+    static string[] Names(string key) { return Look.Private(key).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries); }
+    List<Tile> Recent()
+    {
+        // Copies, because a tile can only stand in one place.
+        return Names("recentApps").Select(n => all.FirstOrDefault(t => t.Name == n)).Where(t => t != null).Take(Lines ? 6 : 8)
+            .Select(t => { Tile one = MakeTile(t.Name, t.Path, Picture(AppEntry.IconFileOf(t.Path)), t.Run); one.App = t.App; return one; }).ToList();
+    }
+    // Target: "app:" and the name in the Start menu. Only remembered while that part of the menu is shown.
+    public void Used(string target)
+    {
+        if (Ui.Still || !Look.On("menuRecent") || !target.StartsWith("app:")) return;
+        string name = target.Substring(4);
+        Look.SetPrivate("recentApps", string.Join("\n", new[] { name }.Concat(Names("recentApps").Where(n => n != name)).Take(12)));
+    }
+    public void Forget() { Look.SetPrivate("recentApps", ""); }
+    public static HashSet<string> Hidden() { return new HashSet<string>(Names("hiddenApps")); }
+    public static void HideApp(string name, bool hide)
+    {
+        HashSet<string> now = Hidden();
+        if (hide) now.Add(name); else now.Remove(name);
+        Look.SetPrivate("hiddenApps", string.Join("\n", now));
+    }
+
+    void Offer(Tile tile)
+    {
+        if (tile.App == null) return;
+        string app = tile.App;
+        options.Children.Clear();
+        Action<string, string, Action> add = (glyph, name, run) => options.Children.Add(BarWindow.Choice(glyph, name, delegate { choices.IsOpen = false; run(); }));
+        var row = new AppList(Path.Combine(home.Folder, "apps.txt"));
+        AppList bar = home.Bar.KeptList;
+        bool hidden = Hidden().Contains(app);
+        options.Children.Add(BarWindow.Words(app, 0.65));
+        add("\uE80F", row.Has(app) ? "Take off the home screen" : "Put on the home screen", delegate { row.Toggle(app); home.ReloadApps(); Favourites(); Filter(); });
+        add(bar.Has(app) ? "\uE77A" : "\uE718", bar.Has(app) ? "Take off the bar" : "Keep on the bar", delegate { bar.Toggle(app); });
+        add(hidden ? "\uE7B3" : "\uED1A", hidden ? "Show in this menu again" : "Hide from this menu", delegate { HideApp(app, !hidden); Filter(); if (!hidden) hint.Text = app + " is hidden. Search still finds it."; });
+        choices.IsOpen = true;
+    }
+
+    void Heading(string text) { area.Children.Add(new TextBlock { Text = text, Width = inner - 12, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Ui.Soft, Margin = new Thickness(10, area.Children.Count == 0 ? 0 : 18, 0, 8) }); }
 
     void Add(List<Tile> tiles)
     {
@@ -333,7 +450,7 @@ class AppsWindow : Window
         chosen = tile;
         if (tile == null) return;
         tile.Box.BorderBrush = Ui.Fill(230); tile.Box.Background = Ui.Fill(34);
-        if (follow) { if (shown.IndexOf(tile) < 6) scroll.ScrollToTop(); else tile.Box.BringIntoView(); }
+        if (follow) { if (tile.Box.TranslatePoint(new Point(0, 0), area).Y < 60) scroll.ScrollToTop(); else tile.Box.BringIntoView(); }
     }
 
     void Move(int x, int y)
@@ -354,7 +471,7 @@ class AppsWindow : Window
     void Launch(Tile tile)
     {
         if (tile == null) return;
-        try { tile.Run(); Sounds.Play("open"); Hide(); } catch (Exception e) { hint.Text = "Could not open " + tile.Name + ": " + e.Message; }
+        try { tile.Run(); if (tile.App != null) Used("app:" + tile.App); Sounds.Play("open"); Hide(); } catch (Exception e) { hint.Text = "Could not open " + tile.Name + ": " + e.Message; }
     }
 
     void Leave() { Sounds.Play("back"); Hide(); }
@@ -368,7 +485,7 @@ class AppsWindow : Window
         else if (e.Key == Key.Right) Move(1, 0);
         else if (e.Key == Key.Tab) Move(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1, 0);
         else if (e.Key == Key.Enter) { if (!e.IsRepeat) Launch(chosen); }
-        else if (e.Key == Key.Escape) Leave();
+        else if (e.Key == Key.Escape) { if (choices.IsOpen) choices.IsOpen = false; else Leave(); }
         else e.Handled = false;
     }
 

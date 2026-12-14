@@ -435,8 +435,9 @@ class WeatherWidget : Widget
     {
         string place = Look.Private("weather");
         if (place == "") { Ask(); return; }
-        if (last != null && lastFor == place) Show();
-        if (!asking && (lastFor != place || (DateTime.Now - asked).TotalMinutes > 20)) Read(place);
+        string wanted = place + (Warm ? "|F" : "|C");
+        if (last != null && lastFor == wanted) Show();
+        if (!asking && (lastFor != wanted || (DateTime.Now - asked).TotalMinutes > 20)) Read(place);
         else if (last == null && face.Children.Count == 0) Wait();
     }
     void Wait() { face.Children.Clear(); face.Children.Add(problem = Ui.Text("Asking for the weather", 16, Ui.Soft)); }
@@ -447,16 +448,17 @@ class WeatherWidget : Widget
         using (var web = new WebClient { Encoding = Encoding.UTF8 }) return (Map)json.DeserializeObject(await web.DownloadStringTaskAsync(url));
     }
 
-    static bool Warm { get { return !RegionInfo.CurrentRegion.IsMetric; } }
+    static bool Warm { get { string unit = Look.Text("degrees"); return unit == "Fahrenheit" || unit != "Celsius" && !RegionInfo.CurrentRegion.IsMetric; } }
 
     async void Read(string place)
     {
         asking = true; asked = DateTime.Now;
+        bool warm = Warm;
         try
         {
             string[] p = place.Split('|');
-            Map got = await Get("https://api.open-meteo.com/v1/forecast?latitude=" + p[1] + "&longitude=" + p[2] + "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6" + (Warm ? "&temperature_unit=fahrenheit" : ""));
-            last = got; lastFor = place;
+            Map got = await Get("https://api.open-meteo.com/v1/forecast?latitude=" + p[1] + "&longitude=" + p[2] + "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6" + (warm ? "&temperature_unit=fahrenheit" : ""));
+            last = got; lastFor = place + (warm ? "|F" : "|C");
             Show();
         }
         catch (Exception) { if (last == null && !Asked) { Wait(); problem.Text = "No weather now. Trying again later."; } asked = DateTime.Now.AddMinutes(-17); }   // three minutes
@@ -618,7 +620,7 @@ class MusicWidget : Widget
     {
         Music m = Home.Music;
         bool any = m.Title != "";
-        song.Text = any ? m.Title : "Nothing playing"; artist.Text = any ? m.Artist : "Start something in Spotify or a browser";
+        song.Text = any ? m.Title : "Nothing playing"; artist.Text = any ? m.Artist : "Start something in a music app or a browser";
         play.Text = m.Playing ? "" : "";
         none.Visibility = m.Art == null ? Visibility.Visible : Visibility.Collapsed;
         art.Background = m.Art == null ? (Brush)Ui.Fill(22) : Ui.Picture(m.Art);

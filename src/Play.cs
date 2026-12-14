@@ -45,12 +45,19 @@ static class Played
         }
     }
 
+    // In English as the rest, with the month first where people write it so.
+    public static string Day(DateTime day, bool monthFirst)
+    {
+        bool thisYear = day.Year == DateTime.Today.Year;
+        return day.ToString(monthFirst ? (thisYear ? "MMMM d" : "MMMM d, yyyy") : thisYear ? "d MMMM" : "d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-GB"));
+    }
+
     public static string When(Item game)
     {
         if (game.Played.Year < 2000) return "Not played yet";
         int days = (DateTime.Today - game.Played.Date).Days;
         return days <= 0 ? "Played today" : days == 1 ? "Played yesterday" : days < 7 ? "Played " + days + " days ago"
-            : "Played " + game.Played.ToString(game.Played.Year == DateTime.Today.Year ? "d MMMM" : "d MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-GB"));
+            : "Played " + Day(game.Played, System.Globalization.CultureInfo.CurrentCulture.DateTimeFormat.MonthDayPattern.StartsWith("M"));
     }
 
     public static string About(Item game)

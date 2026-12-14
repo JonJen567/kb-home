@@ -14,7 +14,7 @@ using Map = System.Collections.Generic.Dictionary<string, object>;
 // the maker has, so a version from anyone else is refused, wherever it comes from.
 public class Updates
 {
-    public const string Version = "1.2.0";
+    public const string Version = "1.4.1";
     const int Largest = 30000000;
     public class Offer { public string Version, Notes, Sha256; public int Size; }
 

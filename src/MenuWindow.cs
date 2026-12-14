@@ -102,9 +102,10 @@ class MenuWindow : Window
         Action<string, string, Func<List<Option>>> add = (name, glyph, make) => sections.Add(Tuple.Create(name, glyph, make));
         if (guide)
         {
-            add("Layout", "\uE80F", () => new List<Option> { Under("How should it look? You can change everything later.", Layouts()) });
+            add("Style", "\uE771", () => new List<Option> { Under("What should your PC be like? You can change every part later.", Styles()) });
             add("Theme", "\uE790", () => new List<Option> { Under("Which colours do you like?", Themes()) });
-            add("Your apps", "\uE71D", () => new List<Option> { Under("Which apps do you want in the row? Pick as many as you like.", RowApps()) });
+            add("Layout", "\uE80F", () => new List<Option> { Under("What should the home screen show? The one from your style is marked.", Layouts()) });
+            add("Your apps", "\uE71D", () => new List<Option> { Look.On("row") ? Under("Which apps do you want in the row? Pick as many as you like.", RowApps()) : Under("Which apps do you want on the bar? Pick as many as you like.", BarApps()) });
             add("Ready", "\uE73E", LastSteps);
             return;
         }
@@ -112,6 +113,8 @@ class MenuWindow : Window
         add("Look", "\uE790", LookOptions);
         add("Text", "\uE8D2", TextOptions);
         add("Home screen", "\uE80F", HomeOptions);
+        add("Bar", "\uE75B", BarOptions);
+        add("App menu", "\uE8FC", AppMenuOptions);
         add("Widgets", "\uE74C", WidgetOptions);
         add("Wallpaper", "\uE771", WallpaperOptions);
         add("Sound", "\uE767", SoundOptions);
@@ -156,13 +159,14 @@ class MenuWindow : Window
             if (section > 0) steps.Children.Add(TrayWindow.Chip("", "Back", false, delegate { Turn(-1); }));
             steps.Children.Add(TrayWindow.Chip("", section == sections.Count - 1 ? "Done" : "Next", true, delegate { Turn(1); }));
         }
+        double room = Math.Min(54, Math.Floor((High - 110) / sections.Count));   // lower when there are many
         for (int i = 0; i < sections.Count; i++)
         {
             int target = i;
             var line = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             line.Children.Add(new TextBlock { Text = sections[i].Item2, FontFamily = Ui.Icons, FontSize = 20, Width = 38, VerticalAlignment = VerticalAlignment.Center, Foreground = i == section ? Ui.Accent : Ui.Soft });
             line.Children.Add(new TextBlock { Text = sections[i].Item1, FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = i == section ? Ui.Fore : Ui.Soft, VerticalAlignment = VerticalAlignment.Center });
-            var tab = new Border { Width = 220, Height = 49, Padding = new Thickness(16, 0, 8, 0), Margin = new Thickness(0, 0, 0, 5), Background = Ui.Fill((byte)(i == section ? 38 : 1)), Cursor = Cursors.Hand, Child = line };
+            var tab = new Border { Width = 220, Height = room - (room < 54 ? 2 : 5), Padding = new Thickness(16, 0, 8, 0), Margin = new Thickness(0, 0, 0, room < 54 ? 2 : 5), Background = Ui.Fill((byte)(i == section ? 38 : 1)), Cursor = Cursors.Hand, Child = line };
             System.Windows.Automation.AutomationProperties.SetName(tab, sections[i].Item1);
             tab.MouseLeftButtonUp += delegate { Select(target); };
             tabs.Children.Add(Ui.Round(tab, 14));
@@ -522,6 +526,7 @@ class MenuWindow : Window
     {
         var list = new List<Option>
         {
+            Under("Styles: theme, layout, bar and app menu together", Styles()),
             Under("Theme", Themes()),
             Under("Colours", Choose("Accent colour", "accent", home.Lights.Installed ? Look.Accents : Look.Accents.Where(a => a != "Room lights").ToArray())),
             Choose("Cards", "cards", "Glass", "Clear", "Solid"),
@@ -533,7 +538,7 @@ class MenuWindow : Window
             Heard(Choose("How loud", "volume", Sounds.Volumes))
         };
         // Without KB.Setup there is no room light to follow, and the accent is the theme's or white.
-        if (!home.Lights.Installed) { Func<string> shown = list[1].Value; list[1].Value = () => shown() == "Room lights" ? "White" : shown(); }
+        if (!home.Lights.Installed) { Func<string> shown = list[2].Value; list[2].Value = () => shown() == "Room lights" ? "White" : shown(); }
         if (home.Lights.Installed) list.Insert(list.FindIndex(o => o.Head == "Sounds"), Toggle("Same theme in KB.Setup", () => Look.On("together"), on => { Look.Set("together", on); if (on) Do(home.Lights.Wear(true)); }));
         list.AddRange(Ways());
         list.Add(new Option { Head = "Saved looks", Name = "Save how it looks now", Run = delegate { string name = Look.SaveAs(); Rebuild(); hint.Text = "Saved as " + name; } });
@@ -575,21 +580,40 @@ class MenuWindow : Window
         };
     }
 
+    Option Styles()
+    {
+        return new Option { Name = "Ready-made style", Samples = Look.Styles.Keys.ToArray(), Across = 4, Value = () => Look.Style, Shown = () => Dress() + Look.Theme.Name, Face = name => Fonts.Family(Look.On("layoutFonts") ? Look.FontOf(name) : Look.Text("font")),
+            Draw = name => Sample.OfStyle(Look.Styles[name], home, 152, 85.5), Pick = delegate(string name)
+            {
+                Look.Set(Look.WholeStyle(name));
+                // Without the row of apps they have to be found somewhere, so the bar starts with the same ones.
+                if (!Look.On("row") && home.Bar.KeptList.Entries.Count == 0) { AppList bar = home.Bar.KeptList; bar.Entries.AddRange(new AppList(Path.Combine(home.Folder, "apps.txt")).Entries); bar.Save(); }
+                if (!home.Bar.Enabled && Look.Text("barShow") != "With the app menu") hint.Text = "This style has a bar of its own. Switch it on under Bar.";
+            } };
+    }
+
     Option Themes()
     {
         return new Option { Name = "Theme", Samples = Look.Themes.Select(t => t.Name).ToArray(), Across = 5, Value = () => Look.Text("theme"), Shown = () => Look.Text("accent") + Look.Text("corners") + Ui.Room,
             Draw = name => Sample.OfTheme(name, 118, 66), Pick = name => Look.Set("theme", name) };
     }
 
-    // Every app in the Start menu, with those in the row first.
     Option RowApps()
     {
         var file = new AppList(Path.Combine(home.Folder, "apps.txt"));
+        return Apps("Apps in the row", file.Has, name => { file.Toggle(name); home.ReloadApps(); });
+    }
+    Option BarApps() { return Apps("Apps on the bar", name => home.Bar.KeptList.Has(name), name => home.Bar.KeptList.Toggle(name)); }
+    Option HiddenApps() { return Apps("Hidden apps", name => AppsWindow.Hidden().Contains(name), name => AppsWindow.HideApp(name, !AppsWindow.Hidden().Contains(name))); }
+
+    // Every app in the Start menu, with the chosen ones first.
+    static Option Apps(string title, Func<string, bool> has, Action<string> pick)
+    {
         if (AppEntry.StartMenuApps().Count == 0) AppEntry.ReadStartMenu();
         var all = AppEntry.StartMenuApps();
-        return new Option { Name = "Apps in the row", Samples = all.Select(a => a.Key).OrderBy(a => file.Has(a) ? 0 : 1).ToArray(), Across = 6, Has = file.Has,
+        return new Option { Name = title, Samples = all.Select(a => a.Key).OrderBy(a => has(a) ? 0 : 1).ToArray(), Across = 6, Has = has,
             Shown = () => Look.Text("corners") + all.Count(a => File.Exists(AppEntry.IconFileOf(a.Value))),
-            Pick = name => { file.Toggle(name); home.ReloadApps(); },
+            Pick = pick,
             Draw = name => AppsWindow.Face(name, AppsWindow.Picture(AppEntry.IconFileOf(all.First(a => a.Key == name).Value)), null, 52) };
     }
 
@@ -681,7 +705,58 @@ class MenuWindow : Window
         list.Add(new Option { Name = "Widgets page", Value = () => home.HasWidgetPage ? "Shown" : "Hidden", On = () => home.HasWidgetPage, Change = delegate { Look.Set("widgetsPage", home.HasWidgetPage ? "Hidden" : "Shown"); } });
         list[first].Head = "Where they show";
         list.Add(Under("What they show", new Option { Name = "Notifications", Value = () => home.Notices.Blocked ? "Blocked in Windows" : OnOff(home.Notices.Enabled), On = () => !home.Notices.Blocked && home.Notices.Enabled, Change = delegate { if (home.Notices.Blocked) OpenLink("ms-settings:privacy-notifications"); else home.Notices.Enabled = !home.Notices.Enabled; } }));
+        list.Add(Choose("Degrees in the weather", "degrees", "As in Windows", "Celsius", "Fahrenheit"));
         return list;
+    }
+
+    List<Option> BarOptions()
+    {
+        BarWindow bar = home.Bar;
+        Option use = Toggle("Own bar instead of the taskbar", () => bar.Enabled, on => { bar.Enabled = on; Rebuild(); });
+        if (!bar.Enabled) return new List<Option> { use };
+        return new List<Option>
+        {
+            use,
+            Choose("When it shows", "barShow", "With the app menu", "Always", "At the edge"),
+            Under("How it looks", Choose("Place", "barPlace", "Bottom", "Top")),
+            Choose("Shape", "barShape", "Floating", "Full width"),
+            Choose("Side", "barSide", "Left", "Centre", "Right"),
+            Choose("Size", "barSize", "Small", "Normal", "Large"),
+            Choose("See-through", "barFill", "Solid", "Glass", "Clear"),
+            Choose("Line at the top, with the time", "topLine"),
+            Under("Programs", Choose("One icon for each program", "barGroup")),
+            Choose("Names beside the icons", "barNames"),
+            Choose("Mark under open programs", "barDots"),
+            Choose("Icons grow under the mouse", "barGrow"),
+            Choose("Middle click closes", "barMiddle"),
+            Choose("Scroll for the volume", "barScroll"),
+            Under("Buttons", Choose("Home screen", "barHome")),
+            Choose("All apps", "barApps"),
+            Choose("Menu", "barMenu"),
+            Choose("Network, sound and Bluetooth", "barQuick"),
+            Choose("Hidden icons of Windows", "barTray"),
+            Choose("Time", "barClock"),
+            Choose("Date", "barDate"),
+            Under("Apps that are always on the bar", BarApps())
+        };
+    }
+
+    List<Option> AppMenuOptions()
+    {
+        return new List<Option>
+        {
+            Toggle("Opens with the Windows key", () => home.AppMenu.OnWindowsKey, on => home.AppMenu.OnWindowsKey = on),
+            Under("How it looks", Choose("Size", "menuSize", "Compact", "Normal", "Full screen")),
+            Choose("Place", "menuPlace", "Left", "Centre", "Right"),
+            Choose("Apps as", "menuView", "Tiles", "List"),
+            Choose("Icons", "menuIcons", "Small", "Normal", "Large"),
+            Under("What it shows", new Option { Name = "Apps used last", Value = () => OnOff(Look.On("menuRecent")), On = () => Look.On("menuRecent"), Change = delegate { bool on = !Look.On("menuRecent"); Look.Set("menuRecent", on); if (!on) home.AppMenu.Forget(); } }),
+            Choose("Apps on the home screen", "menuHome"),
+            Choose("Folders and Windows", "menuFolders"),
+            Choose("All apps", "menuAll"),
+            Choose("Search the web with", "menuWeb", "Google", "Bing", "DuckDuckGo", "Off"),
+            Under("Hidden apps: pick those you do not want to see", HiddenApps())
+        };
     }
 
     List<Option> SystemOptions()
@@ -689,8 +764,6 @@ class MenuWindow : Window
         return new List<Option>
         {
             Toggle("Start with Windows", () => Desktop.Autostart, on => Desktop.Autostart = on),
-            Toggle("Own bar instead of the taskbar", () => home.Bar.Enabled, on => home.Bar.Enabled = on),
-            Toggle("Own app menu on the Windows key", () => home.AppMenu.OnWindowsKey, on => home.AppMenu.OnWindowsKey = on),
             Toggle("Desktop icons", () => Program.IconsShown(), on => Program.ShowIcons(on)),
             new Option { Head = "", Name = "Edit the game list", Run = delegate { Process.Start("notepad.exe", "\"" + Path.Combine(home.Folder, "games.txt") + "\""); } },
             new Option { Name = "Look for new games and apps", Run = delegate { home.ReloadAll(); hint.Text = "Done"; } },
@@ -763,9 +836,12 @@ class MenuWindow : Window
             new Option { Name = "Lock", Run = delegate { Hide(); Native.LockWorkStation(); } },
             Confirmed("Sleep", delegate { Native.SetSuspendState(false, false, false); }),
             Confirmed("Restart", delegate { Shutdown("/r /t 0"); }),
-            Confirmed("Shut down", delegate { Shutdown("/s /t 0"); })
+            Confirmed("Shut down", delegate { Shutdown("/s /t 0"); }),
+            Under("For a while", new Option { Name = "Go to sleep", Value = () => Rest.SleepText, Change = step => Rest.SleepIn(Beside(Rest.SleepSteps, Rest.Sleep, step)) }),
+            new Option { Name = "Keep the PC awake", Value = () => Rest.AwakeText, Change = step => Rest.StayAwake(Beside(Rest.AwakeSteps, Rest.Awake, step)) }
         };
     }
+    static int Beside(int[] all, int now, int step) { return all[(Math.Max(0, Array.IndexOf(all, now)) + step + all.Length) % all.Length]; }
 
     Option Confirmed(string name, Action run, bool leave = true)
     {
@@ -779,17 +855,18 @@ class MenuWindow : Window
     static void Shutdown(string args) { Process.Start(new ProcessStartInfo("shutdown.exe", args) { CreateNoWindow = true, UseShellExecute = false }); }
 }
 
-// The app row's file. Keeps the comment lines at the top.
+// A list of apps, such as the row on the home screen. Keeps the comment lines at the top.
 class AppList
 {
-    readonly string file;
+    readonly Action<IEnumerable<string>> keep;
     readonly List<string> comments = new List<string>();
     public readonly List<string[]> Entries = new List<string[]>();
 
-    public AppList(string path)
+    public AppList(string file) : this(File.ReadAllLines(file, Encoding.UTF8), lines => File.WriteAllLines(file, lines)) { }
+    public AppList(IEnumerable<string> lines, Action<IEnumerable<string>> save)
     {
-        file = path;
-        foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+        keep = save;
+        foreach (string line in lines)
         {
             if (line.TrimStart().StartsWith("#")) comments.Add(line);
             else if (line.Contains("|")) Entries.Add(line.Split('|').Select(p => p.Trim()).ToArray());
@@ -805,7 +882,7 @@ class AppList
         Save();
     }
 
-    public void Save() { File.WriteAllLines(file, comments.Concat(Entries.Select(e => string.Join(" | ", e)))); }
+    public void Save() { keep(comments.Concat(Entries.Select(e => string.Join(" | ", e)))); }
 }
 
 // Windows settings the menu can change.

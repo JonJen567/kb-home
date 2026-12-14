@@ -64,18 +64,19 @@ class Sample : FrameworkElement
 
     // ---- The main screen with a layout. The measures are those of HomeWindow.Arrange on a screen of 1920 x 1080. ----
 
-    public static Sample OfHome(Map parts, HomeWindow home, double w, double h, FontFamily face = null)
+    public static Sample OfHome(Map parts, HomeWindow home, double w, double h, FontFamily face = null, Theme own = null)
     {
         return new Sample(w, h, delegate(DrawingContext dc, Rect r)
         {
             Func<string, string> text = key => (string)parts[key];
             Func<string, bool> on = key => (bool)parts[key];
-            Theme t = Look.Theme;
-            Ground(dc, r, t);
+            Theme t = own ?? Look.Theme;
+            object tint;
+            if (parts.TryGetValue("tint", out tint) && (string)tint == "Off") dc.DrawRectangle(Down(Color.FromRgb(88, 120, 178), Color.FromRgb(214, 163, 176)), null, r); else Ground(dc, r, t);
             dc.PushTransform(new ScaleTransform(w / 1920, h / 1080));
             double round = 30 * Look.Corner;
             bool centre = text("align") == "Centre", right = text("align") == "Right", middle = text("place") == "Middle";
-            Brush panel = Down(t.Top, t.Bottom), white = Ui.White(235), dim = Ui.White(120), accent = Ui.Accent;
+            Brush panel = Down(t.Top, t.Bottom), white = Ui.White(235), dim = Ui.White(120), accent = own == null ? Ui.Accent : Ui.Solid(own.Own ?? Ui.Lamps);
             const double edge = 88, wide = 1920 - 2 * edge;
             Func<double, double> at = size => centre ? (1920 - size) / 2 : right ? 1920 - edge - size : edge;
 
@@ -101,13 +102,49 @@ class Sample : FrameworkElement
             if (block > 0) y += block + 42;
             if (on("names")) { Box(dc, white, at(170), y, 170, 30, 9); y += 56; }
             else if (block > 0) y += 20;
-            double small = tile * 0.72, row = tile + 7 * (small + 30), from = at(row);
-            Box(dc, white, from - 8, y - 8, tile + 16, tile + 16, round + 4);
-            Box(dc, accent, from, y, tile, tile, round);
-            for (int i = 0; i < 7; i++) Box(dc, Ui.White(95), from + tile + 30 + i * (small + 30), y + (tile - small) / 2, small, small, round * 0.8);
+            if (on("row"))
+            {
+                double small = tile * 0.72, row = tile + 7 * (small + 30), from = at(row);
+                Box(dc, white, from - 8, y - 8, tile + 16, tile + 16, round + 4);
+                Box(dc, accent, from, y, tile, tile, round);
+                for (int i = 0; i < 7; i++) Box(dc, Ui.White(95), from + tile + 30 + i * (small + 30), y + (tile - small) / 2, small, small, round * 0.8);
+            }
 
             if (on("buttons")) { Box(dc, panel, 779, 940, 362, 78, 39); for (int i = 0; i < 5; i++) Box(dc, t.Light ? Solid(Color.FromRgb(22, 24, 30), 120) : dim, 802 + i * 70, 966, 26, 26, 13); }
             if (on("music")) { double x = right ? 1920 - edge - 340 : edge; Box(dc, accent, x, 946, 58, 58, 12); Box(dc, dim, x + 78, 958, 260, 34, 10); }
+            dc.Pop();
+        });
+    }
+
+    // ---- A style: the home screen with its bar, in its own colours ----
+
+    public static Sample OfStyle(Map s, HomeWindow home, double w, double h)
+    {
+        Func<string, string> text = key => (string)s[key];
+        Func<string, bool> on = key => (bool)s[key];
+        Theme t = Look.Themes.First(x => x.Name == text("theme"));
+        Sample under = OfHome(s, home, w, h, Fonts.Family(Look.FontsOf(text("screens"))[0]), t);
+        return new Sample(w, h, delegate(DrawingContext dc, Rect r)
+        {
+            under.draw(dc, r);
+            dc.PushTransform(new ScaleTransform(w / 1920, h / 1080));
+            Brush panel = Down(t.Top, t.Bottom), ink = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 170), accent = Ui.Solid(t.Own ?? Ui.Lamps);
+            if (on("topLine")) { Box(dc, panel, 0, 0, 1920, 44, 0); Box(dc, ink, 30, 14, 150, 16, 8); Box(dc, ink, 1740, 14, 150, 16, 8); }
+            double corner = text("corners") == "Square" ? 0.12 : text("corners") == "Soft" ? 0.55 : 1;
+            if (text("barShow") == "At the edge") Box(dc, ink, 760, 1062, 400, 8, 4);
+            if (text("barShow") == "Always")
+            {
+                bool wide = text("barShape") == "Full width", left = text("barSide") == "Left";
+                double high = wide ? 84 : 104, y = wide ? 1080 - high : 1080 - high - 16, icon = 56, x = left ? 40 : 960 - 7 * 76 / 2 + 10;
+                if (wide) Box(dc, panel, 0, y, 1920, high, 0); else Box(dc, panel, x - 30, y, 7 * 76 + 40, high, 40 * corner);
+                for (int i = 0; i < 7; i++)
+                {
+                    // The one in the middle is larger when they grow under the mouse.
+                    double size = on("barGrow") ? icon + Math.Max(0, 34 - Math.Abs(i - 3) * 14) : icon;
+                    Box(dc, i == 3 ? accent : ink, x + i * 76 + (icon - size) / 2, y + (high + icon) / 2 - size, size, size, 16 * corner);
+                }
+                if (wide) Box(dc, ink, 1740, y + 30, 140, 24, 10);
+            }
             dc.Pop();
         });
     }

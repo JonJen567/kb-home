@@ -244,10 +244,13 @@ static class Shops
 // What the app row and the game list start with on a PC where KB.Home is new.
 static class FirstRun
 {
-    static readonly string[] Wanted = { "Steam", "Epic Games Launcher", "Xbox", "Battle.net", "EA", "Ubisoft Connect", "GOG GALAXY", "Riot Client", "Discord", "Spotify" };
-    static readonly string[] Browsers = { "Google Chrome", "Firefox", "Brave", "Opera GX Browser", "Vivaldi", "Microsoft Edge" };
-    static readonly Dictionary<string, string> Short = new Dictionary<string, string> { { "Epic Games Launcher", "Epic Games" }, { "Google Chrome", "Chrome" }, { "Microsoft Edge", "Edge" }, { "Opera GX Browser", "Opera GX" }, { "GOG GALAXY", "GOG" } };
-    static readonly string[] OtherGames = { "Roblox Player", "Minecraft Launcher" };
+    static readonly string[] Stores = { "Steam", "Epic Games Launcher", "Xbox", "Battle.net", "EA", "Ubisoft Connect", "GOG GALAXY", "Riot Client", "Rockstar Games Launcher", "itch", "Playnite" };
+    static readonly string[] Calls = { "Discord", "TeamSpeak", "TeamSpeak 3 Client", "Microsoft Teams", "WhatsApp", "Telegram Desktop", "Signal" };
+    static readonly string[] Music = { "Spotify", "Apple Music", "TIDAL", "Deezer", "Amazon Music", "Qobuz", "YouTube Music", "MusicBee", "foobar2000" };
+    static readonly string[] Browsers = { "Google Chrome", "Firefox", "Brave", "Opera GX Browser", "Vivaldi", "LibreWolf", "Zen", "Arc", "Opera Browser", "Microsoft Edge" };
+    static readonly Dictionary<string, string> Short = new Dictionary<string, string> { { "Epic Games Launcher", "Epic Games" }, { "Google Chrome", "Chrome" }, { "Microsoft Edge", "Edge" }, { "Opera GX Browser", "Opera GX" }, { "Opera Browser", "Opera" }, { "GOG GALAXY", "GOG" }, { "Rockstar Games Launcher", "Rockstar" },
+        { "TeamSpeak 3 Client", "TeamSpeak" }, { "Microsoft Teams", "Teams" }, { "Telegram Desktop", "Telegram" } };
+    static readonly string[] OtherGames = { "Roblox Player", "Minecraft Launcher", "Minecraft", "osu!", "Genshin Impact", "Zenless Zone Zero", "World of Tanks", "War Thunder" };
 
     public static List<string> Apps(ICollection<string> names)
     {
@@ -259,7 +262,7 @@ static class FirstRun
             "# One app per line:  Label | what to open | icon file (optional)",
             "# \"app:Name\" opens an app by its Start menu name. Anything else is opened as a link or file path."
         };
-        IEnumerable<string> chosen = Wanted.Take(8).Where(names.Contains).Take(5).Concat(browser).Concat(Wanted.Skip(8).Where(names.Contains)).Concat(new[] { "KB.Setup" }.Where(names.Contains));
+        IEnumerable<string> chosen = Stores.Where(names.Contains).Take(5).Concat(browser).Concat(Calls.Where(names.Contains).Take(2)).Concat(Music.Where(names.Contains).Take(2)).Concat(new[] { "KB.Setup" }.Where(names.Contains));
         foreach (string name in chosen) lines.Add(Label(name) + " | app:" + name);
         if (lines.Count == 2) lines.Add("Files | explorer.exe | explorer.exe");
         return lines;

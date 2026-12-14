@@ -30,10 +30,15 @@ static class Look
 
     static readonly Map Standard = new Map
     {
-        { "theme", "Midnight" }, { "accent", "Automatic" }, { "cards", "Glass" }, { "corners", "Round" }, { "size", "Normal" }, { "clockStyle", "As in Windows" }, { "tint", "Light" },
+        { "theme", "Midnight" }, { "accent", "Automatic" }, { "cards", "Glass" }, { "corners", "Round" }, { "size", "Normal" }, { "clockStyle", "As in Windows" }, { "degrees", "As in Windows" }, { "tint", "Light" },
         { "greeting", true }, { "middle", "Games" }, { "place", "Bottom" }, { "align", "Left" }, { "tiles", "Medium" }, { "names", true }, { "buttons", true }, { "music", true }, { "clock", "Corner" },
         { "sounds", "Off" }, { "volume", "Quiet" }, { "tabs", true }, { "strip", "Standard" }, { "screens", "Console" }, { "widgetsPage", "" }, { "night", "Off" }, { "nightFrom", "20" }, { "together", false },
-        { "font", Fonts.Usual }, { "clockFont", Fonts.Same }, { "clockSize", "Normal" }, { "bold", false }, { "layoutFonts", true }
+        { "font", Fonts.Usual }, { "clockFont", Fonts.Same }, { "clockSize", "Normal" }, { "bold", false }, { "layoutFonts", true }, { "row", true },
+        // The bar, and the line at the top that goes with it
+        { "barShow", "With the app menu" }, { "barPlace", "Bottom" }, { "barShape", "Floating" }, { "barSide", "Centre" }, { "barSize", "Normal" }, { "barFill", "Solid" }, { "barGroup", false }, { "barNames", false }, { "barDots", true }, { "barGrow", false },
+        { "barScroll", true }, { "barMiddle", true }, { "barHome", true }, { "barApps", true }, { "barMenu", true }, { "barQuick", true }, { "barTray", true }, { "barClock", true }, { "barDate", true }, { "topLine", false },
+        // The app menu
+        { "menuSize", "Normal" }, { "menuPlace", "Centre" }, { "menuView", "Tiles" }, { "menuIcons", "Normal" }, { "menuRecent", false }, { "menuHome", true }, { "menuFolders", true }, { "menuAll", true }, { "menuWeb", "Google" }
     };
 
     static Theme Make(string name, string top, string bottom, bool light, string high, string low, string own = null)
@@ -58,6 +63,8 @@ static class Look
         Make("Royal", "#172455", "#080c22", false, "#b0263c8c", "#c8060a1e", "#f3c75a"),
         Make("Arctic", "#2d3a4e", "#1b2230", false, "#b03f5b7c", "#c8141b28", "#8fd0ea"),
         Make("Coffee", "#3a2a20", "#19110c", false, "#b06b4a34", "#c8170e08", "#e6b98a"),
+        Make("Onyx", "#26282d", "#111215", false, "#b0303a4c", "#c80c0f16", "#5c9dff"),
+        Make("Pearl", "#f6f8fb", "#e6eaf1", true, "#b0506a8c", "#c81d2a40", "#2f74e0"),
         Make("Frost", "#fafafc", "#eceef3", true, "#b04a5f80", "#c81a2335"),
         Make("Sand", "#faf4ea", "#efe5d6", true, "#b06b563a", "#c8271d12"),
         Make("Sakura", "#fff2f6", "#fadfe8", true, "#b09a4a68", "#c83a1526", "#b82c62"),
@@ -69,9 +76,9 @@ static class Look
 
     // Ready-made ways to arrange all screens. Each is a set of the choices under it in the menu. What the other screens
     // show with each is in Widgets.Usual.
-    static Map Parts(string screens, bool greeting, string middle, string place, string align, string tiles, bool names, bool buttons, bool music, string clock, string strip = "Standard", bool tabs = true)
+    static Map Parts(string screens, bool greeting, string middle, string place, string align, string tiles, bool names, bool buttons, bool music, string clock, string strip = "Standard", bool tabs = true, bool row = true)
     {
-        return new Map { { "greeting", greeting }, { "middle", middle }, { "place", place }, { "align", align }, { "tiles", tiles }, { "names", names }, { "buttons", buttons }, { "music", music }, { "clock", clock }, { "tabs", tabs }, { "strip", strip }, { "screens", screens } };
+        return new Map { { "greeting", greeting }, { "middle", middle }, { "place", place }, { "align", align }, { "tiles", tiles }, { "names", names }, { "buttons", buttons }, { "music", music }, { "clock", clock }, { "tabs", tabs }, { "strip", strip }, { "screens", screens }, { "row", row } };
     }
     public static readonly Dictionary<string, Map> Layouts = new Dictionary<string, Map>
     {
@@ -87,7 +94,8 @@ static class Look
         { "Focus", Parts("Focus", true, "Widgets", "Middle", "Left", "Small", false, false, true, "Corner", "Focus") },
         { "Lounge", Parts("Lounge", false, "Widgets", "Bottom", "Centre", "Medium", true, false, false, "Corner", "Lounge") },
         { "Mirrored", Parts("Mirrored", true, "Games", "Bottom", "Right", "Medium", true, true, true, "Corner") },
-        { "Zen", Parts("Zen", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Hidden", "Standard", false) }
+        { "Zen", Parts("Zen", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Hidden", "Standard", false) },
+        { "Clean", Parts("Clean", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Hidden", "Standard", false, false) }
     };
     // The fonts that go with them, for the text and for the clock.
     static readonly Dictionary<string, string[]> fonts = new Dictionary<string, string[]>
@@ -104,6 +112,44 @@ static class Look
         if (On("layoutFonts")) { string[] f = FontsOf(layout); all["font"] = f[0]; all["clockFont"] = f[1]; }
         return all;
     }
+
+    // ---- Styles: a whole start, with theme, layout, bar and app menu together ----
+
+    static Map Dressed(string theme, string layout, Map own)
+    {
+        var all = Standard.Where(p => p.Key.StartsWith("bar") || p.Key.StartsWith("menu") || p.Key == "topLine" || p.Key == "corners" || p.Key == "cards" || p.Key == "size" || p.Key == "accent" || p.Key == "tint").ToDictionary(p => p.Key, p => p.Value);
+        foreach (var p in Layouts[layout]) all[p.Key] = p.Value;
+        all["theme"] = theme;
+        if (layout == "Clean") all["tint"] = "Off";   // the wallpaper as it is
+        foreach (var p in own) all[p.Key] = p.Value;
+        return all;
+    }
+    static Map Airy()
+    {
+        return new Map { { "barShow", "Always" }, { "barFill", "Glass" }, { "barGroup", true }, { "barGrow", true }, { "barMenu", false }, { "barQuick", false }, { "barTray", false }, { "barClock", false }, { "barDate", false }, { "topLine", true }, { "menuSize", "Full screen" }, { "menuIcons", "Large" } };
+    }
+    public static readonly Dictionary<string, Map> Styles = new Dictionary<string, Map>
+    {
+        { "Console", Dressed("Midnight", "Console", new Map()) },
+        { "Living room", Dressed("Ocean", "Couch", new Map { { "size", "Large" }, { "menuIcons", "Large" }, { "menuFolders", false } }) },
+        { "Clean desktop", Dressed("Graphite", "Clean", new Map { { "barShow", "Always" }, { "barShape", "Full width" }, { "barFill", "Glass" }, { "barGroup", true }, { "menuRecent", true }, { "menuHome", false } }) },
+        { "Pearl", Dressed("Pearl", "Clean", Airy()) },
+        { "Onyx", Dressed("Onyx", "Clean", Airy()) },
+        { "Classic", Dressed("Frost", "Clean", new Map { { "corners", "Square" }, { "barShow", "Always" }, { "barShape", "Full width" }, { "barSide", "Left" }, { "barNames", true }, { "menuSize", "Compact" }, { "menuPlace", "Left" }, { "menuView", "List" }, { "menuIcons", "Small" }, { "menuRecent", true }, { "menuHome", false } }) },
+        { "Quiet", Dressed("Black", "Clean", new Map { { "barShow", "At the edge" }, { "barSize", "Small" }, { "barGroup", true }, { "menuSize", "Compact" }, { "menuView", "List" }, { "menuRecent", true }, { "menuHome", false } }) }
+    };
+    public static string Style
+    {
+        get { foreach (var s in Styles) if (s.Value.All(p => Value(p.Key).Equals(p.Value))) return s.Key; return "My own"; }
+    }
+    public static Map WholeStyle(string name)
+    {
+        var all = new Map(Styles[name]);
+        foreach (var p in Whole((string)all["screens"])) all[p.Key] = p.Value;
+        return all;
+    }
+    public static string FontOf(string style) { return FontsOf((string)Styles[style]["screens"])[0]; }
+
     public static void ChooseFont(string key, string name) { Set(new Map { { key, name }, { "layoutFonts", false } }); }
 
     public static readonly string[] Strips = { "Standard", "Cockpit", "Focus", "Lounge" };
@@ -185,7 +231,7 @@ static class Look
     public static void Surprise(Random chance)
     {
         string theme = Text("theme"), layout = Layout;
-        string[] themes = Themes.Select(t => t.Name).Where(n => n != theme).ToArray(), layouts = Layouts.Keys.Where(n => n != layout && n != "Zen").ToArray(), corners = { "Round", "Round", "Soft", "Square" };
+        string[] themes = Themes.Select(t => t.Name).Where(n => n != theme).ToArray(), layouts = Layouts.Keys.Where(n => n != layout && n != "Zen" && n != "Clean").ToArray(), corners = { "Round", "Round", "Soft", "Square" };
         Map next = Whole(layouts[chance.Next(layouts.Length)]);
         next["theme"] = themes[chance.Next(themes.Length)]; next["accent"] = "Automatic"; next["corners"] = corners[chance.Next(corners.Length)];
         Set(next);
@@ -339,7 +385,7 @@ static class Ui
 
     // ---- The theme. These brushes are shared and change colour in place, so a new theme shows everywhere at once. ----
 
-    public static readonly LinearGradientBrush Panel = new LinearGradientBrush(Colors.Black, Colors.Black, 90), Card = new LinearGradientBrush(Colors.Black, Colors.Black, 90), Wash = new LinearGradientBrush(Colors.Transparent, Colors.Transparent, 90);
+    public static readonly LinearGradientBrush Panel = new LinearGradientBrush(Colors.Black, Colors.Black, 90), Card = new LinearGradientBrush(Colors.Black, Colors.Black, 90), Wash = new LinearGradientBrush(Colors.Transparent, Colors.Transparent, 90), Bar = new LinearGradientBrush(Colors.Black, Colors.Black, 90);
     public static readonly SolidColorBrush Fore = new SolidColorBrush(), Ink = new SolidColorBrush(), Soft = new SolidColorBrush(), Edge = new SolidColorBrush(), Groove = new SolidColorBrush(), Accent = new SolidColorBrush(Colors.White), OnAccent = new SolidColorBrush();
     static readonly SolidColorBrush[] fills = new SolidColorBrush[256];
     public static Color Room = Colors.White;   // the accent: the lights' colour or a chosen one, made easy to see on the theme
@@ -365,6 +411,9 @@ static class Ui
         byte thin = (byte)(cards == "Solid" ? 255 : cards == "Clear" ? 105 : t.Light ? 214 : 182);
         Pour(Panel, Lift(t.Top, 0, 250), Lift(t.Bottom, 0, 250));
         Pour(Card, Lift(t.Top, t.Light ? 0 : 5, thin), Lift(t.Bottom, t.Light ? 0 : 4, (byte)Math.Min(255, thin + 10)));
+        string fill = Look.Text("barFill");
+        byte solid = (byte)(fill == "Glass" ? (t.Light ? 222 : 200) : fill == "Clear" ? (t.Light ? 170 : 130) : 250);
+        Pour(Bar, Lift(t.Top, 0, solid), Lift(t.Bottom, 0, solid));
         string tint = Look.Text("tint");
         double much = tint == "Off" ? 0 : tint == "Strong" ? 0.8 : 0.34;   // light: the wallpaper stays what you see first
         Pour(Wash, Faded(t.High, (byte)(t.High.A * much)), Faded(t.Low, (byte)(t.Low.A * much)));

@@ -18,6 +18,7 @@ class DesktopWindow : Window
     protected Grid Root { get { return root; } }
     protected Grid Frame;        // around the root, when that is drawn smaller to fit a low screen
     protected double Fit = 1;
+    protected readonly Rectangle Shade = new Rectangle { IsHitTestVisible = false };
     protected readonly Rectangle Wash = new Rectangle { Fill = Ui.Wash, IsHitTestVisible = false };   // the theme's colour over the wallpaper
 
     protected DesktopWindow(Rect area)
@@ -41,7 +42,8 @@ class DesktopWindow : Window
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(120, 0, 0, 0), 0));
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(70, 0, 0, 0), 0.35));
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(185, 0, 0, 0), 1));
-        root.Children.Add(new Rectangle { Fill = shade });
+        Shade.Fill = shade;
+        root.Children.Add(Shade);
         return root;
     }
 
@@ -234,7 +236,8 @@ class SideWindow : DesktopWindow
     void Shine()
     {
         Color c = Ui.Room;
-        bool shining = Look.Accent != null || lights.Online && lights.Power;
+        bool shining = Board.Any && (Look.Accent != null || lights.Online && lights.Power);
+        Shade.Opacity = Board.Any ? 1 : 0;   // it is there for what stands on the screen
         roomGlow.Color = Color.FromArgb((byte)(shining ? 70 : 0), c.R, c.G, c.B); roomEdge.Color = Color.FromArgb(0, c.R, c.G, c.B);
         Board.Recolour();
     }
