@@ -348,10 +348,10 @@ class HomeWindow : DesktopWindow
     void Arrange()
     {
         // Everything gets a little smaller on a low screen, and larger when that is wanted and fits.
-        Fit = Math.Min(Look.Size, Height / 1010);
-        double width = fullWidth = Width / Fit, height = fullHeight = Height / Fit;
+        Fit = Math.Min(Look.Size, Area.Height / 1010);
+        double width = fullWidth = Area.Width / Fit, height = fullHeight = Area.Height / Fit;
         Root.LayoutTransform = Fit == 1 ? Transform.Identity : new ScaleTransform(Fit, Fit);
-        Cover(new Rect(Left, Top, Width, Height));
+        Cover();
         artHeight = height * 0.78;
         for (int i = 0; i < 2; i++) frames[i].Height = i == artShown && softArt ? fullHeight : artHeight;
         heading.MaxWidth = width - 2 * Strip.Inset;
@@ -1066,6 +1066,8 @@ class HomeWindow : DesktopWindow
         Closed += delegate { bottomBar.Stop(); };
         // A monitor that changes mode or input disappears for a moment and causes several of these. Wait until it is over.
         settled.Tick += delegate { settled.Stop(); ReturnHome(); SyncSide(); };
+        // Windows tells here that a taskbar or a bar came or went, among other things.
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += delegate { Dispatcher.BeginInvoke(new Action(delegate { Cover(); foreach (SideWindow s in Sides) s.Cover(); })); };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += delegate { Dispatcher.BeginInvoke(new Action(delegate { settled.Stop(); settled.Start(); })); };
     }
 

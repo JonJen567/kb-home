@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Windows;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -357,6 +358,13 @@ static class Tests
         Is(AppsWindow.WebSearch("DuckDuckGo", "a b&c"), "https://duckduckgo.com/?q=a%20b%26c", "searching the web");
         Is(LocalNames.Of("shell:Downloads") != "" && LocalNames.Of("@shell32.dll,-22067") != "", true, "Windows' own names");
         Is(LocalNames.Of("") + LocalNames.Of("shell:NoSuchFolder") + LocalNames.Of("@nofile.dll,-1"), "", "names that are not there");
+        // The home screen is one point smaller where a bar keeps space, so the wallpaper goes on moving
+        var screen = new Rect(0, 0, 2560, 1440);
+        Is(DesktopWindow.Short(screen, new Thickness(0), 1), screen, "the whole screen when nothing keeps space");
+        Is(DesktopWindow.Short(screen, new Thickness(0, 32, 0, 0), 1), new Rect(0, 1, 2560, 1439), "under a line at the top");
+        Is(DesktopWindow.Short(new Rect(2560, 444, 1920, 1080), new Thickness(0, 0, 0, 48), 1), new Rect(2560, 444, 1920, 1079), "under a taskbar");
+        Is(DesktopWindow.Short(screen, new Thickness(0, 32, 0, 48), 0.5), new Rect(0, 0.5, 2560, 1439.5), "only at one edge");
+        Is(DesktopWindow.Short(screen, new Thickness(60, 0, 0, 0), 1), new Rect(1, 0, 2559, 1440), "under a taskbar at the side");
         // Sleeping after a while
         DateTime now = new DateTime(2026, 1, 1); int slept = 0; string said = "";
         Action off = Rest.Off; Func<DateTime> clock = Rest.Now; Action<string> say = Rest.Say;

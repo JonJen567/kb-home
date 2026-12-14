@@ -25,7 +25,7 @@ class DesktopWindow : Window
     {
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; ShowActivated = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
-        Left = area.Left; Top = area.Top; Width = area.Width; Height = area.Height;
+        Cover(area);
         Background = Brushes.Transparent;   // the wallpaper shows through
         UseLayoutRounding = true;   // whole pixels, so pictures and lines stay sharp
         Fonts.Wear(this);
@@ -37,7 +37,7 @@ class DesktopWindow : Window
     // The root element, with a shade so text stays readable on any wallpaper.
     protected Grid MakeRoot()
     {
-        root = new Grid { Width = Width, Height = Height, Background = Brushes.Transparent };
+        root = new Grid { Width = Area.Width, Height = Area.Height, Background = Brushes.Transparent };
         var shade = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(120, 0, 0, 0), 0));
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(70, 0, 0, 0), 0.35));
@@ -47,15 +47,46 @@ class DesktopWindow : Window
         return root;
     }
 
-    // Puts the window exactly over this part of the desktop.
+    protected Rect Area;   // the part of the desktop this window is for
+
+    // Puts the window over this part of the desktop.
     public void Cover(Rect area)
     {
-        if (Left != area.Left) Left = area.Left;
-        if (Top != area.Top) Top = area.Top;
-        if (Width != area.Width) Width = area.Width;
-        if (Height != area.Height) Height = area.Height;
+        Area = area;
+        Rect at = Short(area);
+        if (Left != at.Left) Left = at.Left;
+        if (Top != at.Top) Top = at.Top;
+        if (Width != at.Width) Width = at.Width;
+        if (Height != at.Height) Height = at.Height;
+        if (root == null) return;
         root.Width = area.Width / Fit; root.Height = area.Height / Fit;
         if (Frame != null) { Frame.Width = area.Width; Frame.Height = area.Height; }
+    }
+
+    // Again, for when a taskbar or a bar came or went.
+    public void Cover() { Cover(Area); }
+
+    static Rect Short(Rect area)
+    {
+        double point = SystemParameters.PrimaryScreenWidth / System.Windows.Forms.Screen.PrimaryScreen.Bounds.Width;
+        foreach (System.Windows.Forms.Screen s in System.Windows.Forms.Screen.AllScreens)
+        {
+            System.Drawing.Rectangle all = s.Bounds, free = s.WorkingArea;
+            if (Math.Abs(all.X * point - area.X) > 1 || Math.Abs(all.Y * point - area.Y) > 1 || Math.Abs(all.Width * point - area.Width) > 1 || Math.Abs(all.Height * point - area.Height) > 1) continue;
+            return Short(area, new Thickness(free.Left - all.Left, free.Top - all.Top, all.Right - free.Right, all.Bottom - free.Bottom), point);
+        }
+        return area;
+    }
+
+    // Wallpaper Engine stops an animated wallpaper for a program that fills the whole screen. It takes this window for one when
+    // a taskbar or a bar keeps space on the screen, so the window then leaves out one point, at the edge that lies under the bar.
+    public static Rect Short(Rect area, Thickness kept, double point)
+    {
+        if (kept.Top > 0) return new Rect(area.X, area.Y + point, area.Width, area.Height - point);
+        if (kept.Bottom > 0) return new Rect(area.X, area.Y, area.Width, area.Height - point);
+        if (kept.Left > 0) return new Rect(area.X + point, area.Y, area.Width - point, area.Height);
+        if (kept.Right > 0) return new Rect(area.X, area.Y, area.Width - point, area.Height);
+        return area;
     }
 
     protected void Every(double seconds, Action run)
@@ -227,8 +258,8 @@ class SideWindow : DesktopWindow
         Board.Fill(area.Width - 2 * edge, area.Height - 100, wanted);
         Board.Margin = new Thickness(edge, (area.Height - Board.Height * Board.Scale) * 0.35, 0, 0);
     }
-    public void Arrange() { PlaceBoard(new Rect(Left, Top, Width, Height)); Shine(); }
-    public void Move(Rect area) { bool same = area.Width == Width && area.Height == Height; Cover(area); if (!same) PlaceBoard(area); }
+    public void Arrange() { PlaceBoard(Area); Shine(); }
+    public void Move(Rect area) { bool same = area.Size == Area.Size; Cover(area); if (!same) PlaceBoard(area); }
 
     // What the home screen reports, also readable while the main monitor shows the console.
     public readonly TextBlock Message = new TextBlock { FontSize = 22, MaxWidth = 1000, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 22, 80, 0) };
