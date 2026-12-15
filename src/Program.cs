@@ -24,6 +24,9 @@ using Path = System.IO.Path;
 
 static class Native
 {
+    [DllImport("kernel32.dll")] static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr least, IntPtr most);
+    // Lets Windows have the memory that is not in use right now. What is needed again comes back by itself.
+    public static void GiveBack() { using (Process me = Process.GetCurrentProcess()) SetProcessWorkingSetSize(me.Handle, (IntPtr)(-1), (IntPtr)(-1)); }
     [StructLayout(LayoutKind.Sequential)] public struct SIZE { public int cx, cy; }
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int left, top, right, bottom; }
     [StructLayout(LayoutKind.Sequential)] public struct WINDOWPOS { public IntPtr hwnd, after; public int x, y, cx, cy; public uint flags; }
@@ -66,9 +69,23 @@ static class Native
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int tall, uint flags);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
+
+    // A press on a key that no keyboard has and no program listens to.
+    public static void UnusedKey() { keybd_event(0xE8, 0, 0, IntPtr.Zero); keybd_event(0xE8, 0, 2, IntPtr.Zero); }
+    public static void ToFront(IntPtr window)
+    {
+        if (GetForegroundWindow() == window) return;
+        UnusedKey();   // Windows only lets a program come to the front right after it handled a key press
+        SetForegroundWindow(window);
+    }
+
     [DllImport("dwmapi.dll")] public static extern int DwmExtendFrameIntoClientArea(IntPtr h, ref RECT margins);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, int modifiers, int key);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
     [DllImport("user32.dll")] public static extern bool LockWorkStation();
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT rect);
     [DllImport("powrprof.dll")] public static extern bool SetSuspendState(bool hibernate, bool force, bool noWake);
@@ -93,9 +110,21 @@ class AppEntry
         return list;
     }
 
+    // Reading takes most of a second, about as long as making the window does. So at the start both happen at once:
+    // 1.04 seconds together instead of 1.25.
+    static System.Threading.Tasks.Task ahead;
+    public static void ReadAhead() { ahead = System.Threading.Tasks.Task.Run(new Action(ReadStartMenu)); }
+    static void Known()
+    {
+        if (ahead != null) try { ahead.Wait(); } catch (Exception) { }   // then it is read here, where the error is told
+        ahead = null;
+        if (startApps == null) ReadStartMenu();
+    }
+
+    // As they were last read: reading them again takes most of a second.
     public static List<string> StartMenuNames()
     {
-        ReadStartMenu();
+        Known();
         return StartMenuApps().ConvertAll(a => a.Key);
     }
 
@@ -152,6 +181,7 @@ class AppEntry
             }
             reader.WaitForExit();
             if (reader.ExitCode == 0 || startApps == null) startApps = found;
+            BarWindow.ReadTargets();   // what the shortcuts point at, for the bar's right-click
             startRead = DateTime.Now;
         }
     }
@@ -186,7 +216,7 @@ class AppEntry
         if (path == null) throw new Exception("Not found in the Start menu");
         if (BarWindow.BringBackApp(path)) return;
         // Opened directly and not through explorer.exe, which some programs that change Windows react to.
-        Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        Ui.Start(path);
     }
 
     public void LoadIcon() { if (!LoadIcon(256)) LoadIcon(48); }
@@ -242,11 +272,22 @@ class AppEntry
         finally { Native.DeleteObject(h); }
     }
 
+    public static bool StartMenuOld { get { return (DateTime.Now - startRead).TotalSeconds > 30; } }
+
+    // True for an app that was not in the Start menu when it was last read.
+    public static bool Unknown(string line)
+    {
+        string[] p = line.Split('|');
+        return p.Length > 1 && !line.TrimStart().StartsWith("#") && p[1].Trim().StartsWith("app:") && !startApps.ContainsKey(p[1].Trim().Substring(4).Trim());
+    }
+
     public static List<AppEntry> Load(string file)
     {
         var list = new List<AppEntry>();
-        if (startApps == null || (DateTime.Now - startRead).TotalSeconds > 30) ReadStartMenu();   // both lists are read when starting
-        foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+        string[] lines = File.ReadAllLines(file, Encoding.UTF8);
+        Known();
+        if (StartMenuOld && Array.Exists(lines, Unknown)) ReadStartMenu();
+        foreach (string line in lines)
         {
             if (line.Trim().Length == 0 || line.TrimStart().StartsWith("#")) continue;
             string[] p = line.Split('|');
@@ -351,6 +392,8 @@ static class Program
     // Runs as a second, idle copy. Starts the home screen again if it crashes, but not when it is closed or
     // ended in Task Manager (crash codes are negative). After three crashes in ten minutes it gives up and shows
     // the desktop icons, so the desktop is never left empty.
+    const int SignedOut = 3;
+
     static void Watch(int id)
     {
         Process home;
@@ -359,7 +402,15 @@ static class Program
         while (true)
         {
             IntPtr keep = home.Handle;   // needed to read the exit code afterwards
+            Native.GiveBack();   // nothing is needed until that ends
             home.WaitForExit();
+            if (home.ExitCode == SignedOut)
+            {
+                // Windows was asked to sign out or shut down. If it does, this watcher ends too. If someone chose Cancel, KB.Home is missed.
+                Thread.Sleep(60000);
+                home = Process.Start(Assembly.GetExecutingAssembly().Location, "--watched");
+                continue;
+            }
             if (home.ExitCode >= 0) { if (home.ExitCode > 0) WindowsTaskbar.Hide(false); return; }   // ended in Task Manager
             crashes.Add(DateTime.Now);
             crashes.RemoveAll(t => (DateTime.Now - t).TotalMinutes > 10);
@@ -370,8 +421,101 @@ static class Program
         }
     }
 
+    // --preview picture.png view background.jpg [width height]: draws one part of KB.Home into a picture, for the README and for checking changes.
+    static int Preview(string[] args)
+    {
+        System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("en-GB");   // the pictures are the same from any PC
+        // --preview picture.png home|cards|games|page|edit|tray|side|side2|bar|apps|apps=query|panel-notices|panel-quick|desk|menu0..menu12|guide0..guide4 background.jpg
+        // "guest-" before the view shows it as on a PC without KB.Setup.
+        Ui.Still = true;
+        // "lifted-" shows it as when it lies over other windows.
+        if (args[2].StartsWith("lifted-")) { DesktopWindow.Lifted = true; args[2] = args[2].Substring(7); }
+        if (args[2].StartsWith("guest-")) { Lights.Pretend = true; args[2] = args[2].Substring(6); }
+        // Two numbers after the background make it another screen size.
+        var w = new HomeWindow(dir, args.Length > 5 ? int.Parse(args[4]) : 2560, args.Length > 5 ? int.Parse(args[5]) : 1440);
+        // A style and a colon before the view: "Pearl:desk".
+        if (args[2].Contains(":")) { Look.Set(Look.WholeStyle(args[2].Split(':')[0])); args[2] = args[2].Split(':')[1]; }
+        w.Preview(args[2]);
+        Window shown = w;
+        if (args[2].StartsWith("side") || args[2].StartsWith("menu") || args[2].StartsWith("guide"))
+        {
+            SideWindow side = w.PreviewSide(args[2] == "side2" ? 1 : 0);
+            shown = side;
+            var wait = new DispatcherFrame();   // gives music and lights time to answer
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+            timer.Tick += delegate { timer.Stop(); wait.Continue = false; };
+            timer.Start();
+            Dispatcher.PushFrame(wait);
+            side.Board.Refresh();
+        }
+        if (args[2].StartsWith("menu") || args[2].StartsWith("guide"))
+        {
+            MenuWindow m = args[2][0] == 'g' ? new MenuWindow(w, true) : w.Menu;
+            m.Select(int.Parse(args[2].TrimStart("menuguid".ToCharArray())));
+            shown = Lifted(m, m.Width, m.Height);
+        }
+        if (args[2].StartsWith("apps"))
+        {
+            w.AppMenu.Open(); w.AppMenu.Hide();
+            w.AppMenu.Fill();
+            if (args[2].Contains("=")) w.AppMenu.Type(args[2].Substring(5));
+            shown = Lifted(w.AppMenu, w.AppMenu.Width, w.AppMenu.Height);
+        }
+        if (args[2].StartsWith("panel"))
+        {
+            w.PreviewSide(0);   // made-up notifications
+            var small = new PanelWindow(w, args[2], null);
+            shown = Lifted(small, small.Width, small.Height);
+        }
+        if (args[2] == "tray")
+        {
+            var tray = new TrayWindow(w.PageBoard);
+            shown = Lifted(tray, tray.Width, 520);
+        }
+        if (args[2] == "bar2")
+        {
+            var second = new SecondBar(w.Bar, new System.Drawing.Rectangle(0, 0, 1920, 1080));
+            second.Fill();
+            shown = Lifted(second, BarWindow.Upright ? 130 : Look.Text("barShape") == "Full width" ? 1920 : 700, BarWindow.Upright ? 1080 : 110);
+        }
+        if (args[2] == "bar")
+        {
+            w.Bar.Fill();
+            shown = Lifted(w.Bar, BarWindow.Upright ? 130 : Look.Text("barShape") == "Full width" ? SystemParameters.PrimaryScreenWidth : 1300, BarWindow.Upright ? 1080 : 110);
+        }
+        if (args[2] == "desk") w.Dress();   // the home screen with the bar and the line at the top
+        var root = (Grid)shown.Content;
+        shown.Content = null;
+        Size size = new Size(root.Width, root.Height);
+        root.Children.Insert(0, new Image { Source = new BitmapImage(new Uri(args[3])), Stretch = Stretch.UniformToFill });
+        Fonts.Wear(root);
+        System.Windows.Documents.TextElement.SetForeground(root, shown is DesktopWindow ? Brushes.White : Ui.Fore);
+        root.Measure(size); root.Arrange(new Rect(size)); root.UpdateLayout();
+        var t = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+        t.Render(root);
+        SavePng(t, args[1]);
+        File.WriteAllLines(args[1] + ".txt", w.Problems.ToArray());
+        return 0;
+    }
+
+    // Takes a window's content out into a plain window of the given size, so it can be drawn into a picture.
+    static Window Lifted(Window from, double width, double height)
+    {
+        var panel = (UIElement)from.Content;
+        from.Content = null;
+        return new Window { Content = new Grid { Width = width, Height = height, UseLayoutRounding = from.UseLayoutRounding, Children = { panel } } };   // rounded as on the screen
+    }
+
     [STAThread]
     static int Main(string[] args)
+    {
+        // The watcher waits for as long as the PC is on. On its own here, so that nothing of the window is loaded for it.
+        if (args.Length > 1 && args[0] == "--watch") { Watch(int.Parse(args[1])); return 0; }
+        return Start(args);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Start(string[] args)
     {
         string mode = args.Length > 0 ? args[0] : "";
         // Makes replies from music and lights arrive on the window's own thread.
@@ -383,93 +527,49 @@ static class Program
             if (mode == "--icons") { AppEntry.WriteIcons(); return 0; }
             if (mode == "--apply") { Apply(Array.IndexOf(args, "keep") < 0); return 0; }   // "keep" leaves the wallpaper as it is
             if (mode == "--undo") { Undo(); return 0; }
-            if (mode == "--preview")
-            {
-                System.Threading.Thread.CurrentThread.CurrentCulture = new System.Globalization.CultureInfo("en-GB");   // the pictures are the same from any PC
-                // --preview picture.png home|cards|games|page|edit|tray|side|side2|bar|apps|apps=query|desk|menu0..menu12|guide0..guide4 background.jpg
-                // "guest-" before the view shows it as on a PC without KB.Setup.
-                Ui.Still = true;
-                if (args[2].StartsWith("guest-")) { Lights.Pretend = true; args[2] = args[2].Substring(6); }
-                // Two numbers after the background make it another screen size.
-                var w = new HomeWindow(dir, args.Length > 5 ? int.Parse(args[4]) : 2560, args.Length > 5 ? int.Parse(args[5]) : 1440);
-                // A style and a colon before the view: "Pearl:desk".
-                if (args[2].Contains(":")) { Look.Set(Look.WholeStyle(args[2].Split(':')[0])); args[2] = args[2].Split(':')[1]; }
-                w.Preview(args[2]);
-                Window shown = w;
-                if (args[2].StartsWith("side") || args[2].StartsWith("menu") || args[2].StartsWith("guide"))
-                {
-                    SideWindow side = w.PreviewSide(args[2] == "side2" ? 1 : 0);
-                    shown = side;
-                    var wait = new DispatcherFrame();   // gives music and lights time to answer
-                    var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
-                    timer.Tick += delegate { timer.Stop(); wait.Continue = false; };
-                    timer.Start();
-                    Dispatcher.PushFrame(wait);
-                    side.Board.Refresh();
-                }
-                if (args[2].StartsWith("menu") || args[2].StartsWith("guide"))
-                {
-                    MenuWindow m = args[2][0] == 'g' ? new MenuWindow(w, true) : w.Menu;
-                    m.Select(int.Parse(args[2].TrimStart("menuguid".ToCharArray())));
-                    var panel = (UIElement)m.Content;
-                    m.Content = null;
-                    shown = new Window { Content = new Grid { Width = m.Width, Height = m.Height, Children = { panel } } };
-                }
-                if (args[2].StartsWith("apps"))
-                {
-                    w.AppMenu.Open(); w.AppMenu.Hide();
-                    w.AppMenu.Fill();
-                    if (args[2].Contains("=")) w.AppMenu.Type(args[2].Substring(5));
-                    var panel = (UIElement)w.AppMenu.Content;
-                    w.AppMenu.Content = null;
-                    shown = new Window { Content = new Grid { Width = w.AppMenu.Width, Height = w.AppMenu.Height, Children = { panel } } };
-                }
-                if (args[2] == "tray")
-                {
-                    var tray = new TrayWindow(w.PageBoard);
-                    var panel = (UIElement)tray.Content;
-                    tray.Content = null;
-                    shown = new Window { Content = new Grid { Width = tray.Width, Height = 520, Children = { panel } } };
-                }
-                if (args[2] == "bar")
-                {
-                    w.Bar.Fill();
-                    var panel = (UIElement)w.Bar.Content;
-                    w.Bar.Content = null;
-                    shown = new Window { Content = new Grid { Width = Look.Text("barShape") == "Full width" ? SystemParameters.PrimaryScreenWidth : 1300, Height = 110, Children = { panel } } };
-                }
-                if (args[2] == "desk") w.Dress();   // the home screen with the bar and the line at the top
-                var root = (Grid)shown.Content;
-                shown.Content = null;
-                Size size = new Size(root.Width, root.Height);
-                root.Children.Insert(0, new Image { Source = new BitmapImage(new Uri(args[3])), Stretch = Stretch.UniformToFill });
-                Fonts.Wear(root);
-                System.Windows.Documents.TextElement.SetForeground(root, shown is DesktopWindow ? Brushes.White : Ui.Fore);
-                root.Measure(size); root.Arrange(new Rect(size)); root.UpdateLayout();
-                var t = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
-                t.Render(root);
-                SavePng(t, args[1]);
-                File.WriteAllLines(args[1] + ".txt", w.Problems.ToArray());
-                return 0;
-            }
+            if (mode == "--preview") return Preview(args);
         }
         catch (Exception e) { File.WriteAllText(Path.Combine(dir, "error.log"), mode + "\r\n" + e); return 1; }
 
-        if (mode == "--watch") { Watch(int.Parse(args[1])); return 0; }
         if (mode == "--restarted") Thread.Sleep(4000);   // Explorer is coming back up
         bool created;
         var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitName, out created);
         if (!created) return 0;   // already running
+        AppEntry.ReadAhead();
         string self = Assembly.GetExecutingAssembly().Location;
         if (mode != "--watched") Process.Start(self, "--watch " + Process.GetCurrentProcess().Id);
+        // .NET notes what the start needed and prepares it on another core the next time: 0.53 seconds instead of 0.59. It only
+        // writes that down when told to stop, or at an orderly end, which signing out is not.
+        System.Runtime.ProfileOptimization.SetProfileRoot(dir);
+        System.Runtime.ProfileOptimization.StartProfile("start.profile");
+        var started = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+        started.Tick += delegate { started.Stop(); System.Runtime.ProfileOptimization.StartProfile(null); };
+        started.Start();
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var home = new HomeWindow(dir, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight);
+        Errors.Folder = dir;
+        HomeWindow home;
+        try { home = new HomeWindow(dir, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight); }
+        catch (Exception e) { Errors.Write(e); throw; }
+        Errors.Say = home.Say;
+        if (Look.Broken) home.Loaded += delegate { home.Say("look.json could not be read, so the standard look is used. The old file is kept as look.json.bad when you change something."); };
         new Thread(delegate() { quitEvent.WaitOne(); app.Dispatcher.BeginInvoke(new Action(delegate { home.UserQuit = true; home.Close(); })); }) { IsBackground = true }.Start();
         bool ending = false;
         app.SessionEnding += delegate { ending = true; };
+        // One error in one click must not close the home screen. It is written down and said instead.
+        // Many in a short time mean something is broken for good: then it closes, and the watcher starts it again.
+        var errors = new List<DateTime>();
+        app.DispatcherUnhandledException += delegate(object s, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+        {
+            errors.Add(DateTime.Now);
+            errors.RemoveAll(t => (DateTime.Now - t).TotalSeconds > 60);
+            Errors.Write(e.Exception);
+            if (errors.Count > 10) return;
+            e.Handled = true;
+            try { home.Say("An error was written to errors.log. KB.Home is still running."); } catch (Exception) { }
+        };
         app.Run(home);
         // Restarting Explorer destroys the window along with the desktop that owns it.
         if (!home.UserQuit && !ending) { quitEvent.Close(); Process.Start(self, "--restarted"); }
-        return 0;
+        return ending ? SignedOut : 0;
     }
 }

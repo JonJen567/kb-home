@@ -32,8 +32,22 @@ static class Steam
     public static List<string> Libraries()
     {
         string list = Path.Combine(Folder(), @"steamapps\libraryfolders.vdf");
-        try { return File.Exists(list) ? Regex.Matches(File.ReadAllText(list), "\"path\"\\s+\"(.*?)\"").Cast<Match>().Select(m => Path.Combine(m.Groups[1].Value.Replace(@"\\", @"\"), "steamapps")).Where(Directory.Exists).ToList() : new List<string>(); }
+        try { return File.Exists(list) ? LibrariesIn(File.ReadAllText(list)).Where(Directory.Exists).ToList() : new List<string>(); }
         catch (IOException) { return new List<string>(); }   // Steam is writing it
+        catch (UnauthorizedAccessException) { return new List<string>(); }   // or it may not be read
+    }
+
+    // A folder with characters Windows does not allow comes from a damaged file. The others still count.
+    public static IEnumerable<string> LibrariesIn(string text)
+    {
+        return Regex.Matches(text, "\"path\"\\s+\"(.*?)\"").Cast<Match>().Select(m => m.Groups[1].Value.Replace(@"\\", @"\")).Where(p => p.IndexOfAny(Path.GetInvalidPathChars()) < 0).Select(p => Path.Combine(p, "steamapps"));
+    }
+
+    // Steam writes seconds since 1970. Null for a time that cannot be.
+    public static DateTime? Time(string seconds)
+    {
+        long s;
+        return long.TryParse(seconds, out s) && s > 0 && s < 253402300800 - 86400 ? new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(s).ToLocalTime() : (DateTime?)null;
     }
 
     // Installed games, most recently played first.
@@ -43,23 +57,26 @@ static class Steam
         Dictionary<string, int> minutes = Minutes(Folder());
         foreach (string apps in Libraries())
         {
-            foreach (string file in Directory.GetFiles(apps, "appmanifest_*.acf"))
+            string[] files;
+            try { files = Directory.GetFiles(apps, "appmanifest_*.acf"); } catch (Exception) { continue; }   // a drive that is away, or no rights
+            foreach (string file in files)
             {
                 try
                 {
                     string t = File.ReadAllText(file, Encoding.UTF8), id = Value(t, "appid"), name = Value(t, "name");
-                    int state; long played;
-                    int.TryParse(Value(t, "StateFlags"), out state); long.TryParse(Value(t, "LastPlayed"), out played);
+                    int state;
+                    int.TryParse(Value(t, "StateFlags"), out state);
                     // 4 = installed. The two ids are Steam's shared runtime files and Wallpaper Engine.
-                    if (id == "" || (state & 4) == 0 || id == "228980" || id == "431960") continue;
+                    if (id == "" || !id.All(char.IsDigit) || (state & 4) == 0 || id == "228980" || id == "431960") continue;
                     var item = new Item { Label = name.StartsWith("appid_") ? "" : name, Folder = @"\common\" + Value(t, "installdir") + @"\" };
-                    if (played > 0) item.Played = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(played).ToLocalTime();
+                    item.Played = Time(Value(t, "LastPlayed")) ?? item.Played;
                     minutes.TryGetValue(id, out item.Minutes);
                     Dress(item, id);
-                    item.Run = delegate { Process.Start(new ProcessStartInfo("steam://rungameid/" + id) { UseShellExecute = true }); };
+                    item.Run = delegate { Ui.Start("steam://rungameid/" + id); };
                     found.Add(item);
                 }
                 catch (IOException) { }   // Steam is writing this file
+                catch (UnauthorizedAccessException) { }
             }
         }
         Played.Update(found);
@@ -85,6 +102,7 @@ static class Steam
                 }
             }
             catch (IOException) { }   // Steam is writing it: the hours are left out this time
+            catch (UnauthorizedAccessException) { }
         }
         return all;
     }
@@ -94,7 +112,8 @@ static class Steam
     {
         string steam = Folder();
         game.CoverFile = CoverFile(steam, id);
-        game.Image = Pictures.Load(game.CoverFile, 260) ?? game.Image; game.Cover = game.CoverFile != null || game.Cover;
+        if (game.CoverFile != null) game.Later = () => Pictures.Load(game.CoverFile, 260);
+        game.Cover = game.CoverFile != null || game.Cover;
         if (Find(steam, id, "library_hero.jpg") != null) game.Art = () => Find(steam, id, "library_hero.jpg");
         game.Logo = () => Find(steam, id, "logo.png");
     }

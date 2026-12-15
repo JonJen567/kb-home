@@ -30,7 +30,8 @@ class WidgetKind
 abstract class Widget
 {
     protected HomeWindow Home;
-    protected bool Middle;                  // stands in the middle of its screen, from left to right
+    public bool Middle;                     // stands in the middle of its screen, from left to right
+    protected bool Panel;                   // in one of the small windows from the bar
     public Spot Spot;
     public Border Frame;
     protected double Wide, High;            // the room inside the frame
@@ -45,7 +46,7 @@ abstract class Widget
 
     public void Enter(Board board, Spot spot)
     {
-        Home = board.Home; Spot = spot; Middle = 2 * spot.X + spot.W == board.Cols;
+        Home = board.Home; Spot = spot; Middle = spot.Centred(board.Cols); Panel = board.Surface.StartsWith("panel");
         double w = Cells.Width(spot.W), h = Cells.Height(spot.H), pad = Bare ? 0 : Padding;
         Wide = w - 2 * pad; High = h - 2 * pad;
         Frame = new Border { Width = w, Height = h, Padding = new Thickness(pad) };
@@ -78,8 +79,8 @@ abstract class Widget
     // A round button that is filled while what it stands for is on.
     protected static void Lit(Border b, bool on)
     {
-        b.Background = on ? (Brush)Ui.Fore : Ui.Fill(26);
-        ((TextBlock)b.Child).Foreground = on ? Ui.Ink : Ui.Fore;
+        b.Background = on ? (Brush)Ui.Accent : Ui.Fill(26);
+        ((TextBlock)b.Child).Foreground = on ? Ui.OnAccent : Ui.Fore;
     }
     protected static TextBlock Heading(string text) { TextBlock t = Ui.Bold(text, 17); t.Foreground = Ui.Soft; t.Margin = new Thickness(0, 0, 0, 10); return t; }
     protected static T At<T>(T e, double left, double top, double right, double bottom) where T : FrameworkElement { e.Margin = new Thickness(left, top, right, bottom); return e; }
@@ -101,6 +102,8 @@ static class Widgets
         Kind("calendar", "Calendar", "", 3, 2, 3, 2, () => new CalendarWidget(), null),
         Kind("weather", "Weather", "", 3, 2, 2, 1, () => new WeatherWidget(), null),
         Kind("music", "Music", "", 6, 2, 3, 1, () => new MusicWidget(), null),
+        Kind("open", "Open programs", "\uE7C4", 4, 2, 3, 2, () => new OpenWidget(), null),
+        Kind("mixer", "Volume of programs", "\uE995", 4, 2, 3, 1, () => new MixerWidget(), null),
         Kind("lights", "Lights", "", 6, 2, 4, 1, () => new LightsWidget(), h => h.Lights.Installed),
         Kind("notices", "Notifications", "", 6, 2, 4, 1, () => new NoticesWidget(), null),
         Kind("games", "Recent games", "", 6, 2, 2, 1, () => new GamesWidget(), null),
@@ -114,7 +117,8 @@ static class Widgets
         Kind("notes", "Notes", "", 4, 2, 2, 1, () => new NotesWidget(), null),
         Kind("timer", "Timer", "", 3, 1, 3, 1, () => new TimerWidget(), null),
         Kind("photos", "Photos", "", 4, 2, 2, 1, () => new PhotosWidget(), null),
-        Kind("ps5", "PC or PS5", "\uE7F4", 3, 1, 2, 1, () => new Ps5Widget(), h => h.HasPs5),
+        Kind("ps5", "Monitor switch", "\uE7F4", 3, 1, 2, 1, () => new Ps5Widget(), h => h.HasPs5),
+        Kind("switches", "Quick settings", "\uE9E9", 4, 2, 2, 1, () => new SwitchesWidget(), null),
         Kind("quick", "Shortcuts", "", 3, 1, 2, 1, () => new QuickWidget(), null)
     };
     public static WidgetKind Find(string id) { return All.FirstOrDefault(k => k.Id == id); }
@@ -139,12 +143,18 @@ static class Widgets
             case "Focus": return first ? "calendar:4x2 notes:8x2 timer:4x1 weather:4x1 music:4x1 notices:12x2" : "games:12x3 clock:7x2 dial:5x2";
             case "Lounge": return first ? "music:12x2 games:8x3 dial:4x3" : "photos:12x5";
             case "Mirrored": return first ? "notices:5x3 clock:7x2 music:7x1 weather:3x2 calendar:3x2 " + (lights == "lights" ? "lights" : "games") + ":6x2" : "photos:7x3 notes:5x3 games:12x2";
+            case "Corners": return first ? "clock:5x2@0,0 weather:3x2@9,0 music:5x2@0,3 calendar:3x2@9,3" : "dial:2x2@0,0 photos:4x2@8,0 timer:3x1@0,4 storage:4x1@8,4";
+            case "Column": return first ? "notes:8x3 calendar:4x3 notices:8x2 weather:4x2" : "photos:8x5 clock:4x2 dial:4x3";
+            case "Magazine": return first ? "games:4x5 weather:4x2 calendar:4x2 notes:4x3 notices:4x3" : "clock:4x2 photos:8x5 quick:4x3";
+            case "Morning": return first ? "notices:6x3 notes:6x3 music:6x2 calendar:3x2 dial:3x2" : "photos:12x3 clock:6x2 weather:6x2";
+            case "Arcade": return first ? "games:12x4 cpu:3x1 gpu:3x1 memory:3x1 network:3x1" : "music:12x2 photos:8x3 dial:4x3";
+            case "Vinyl": return first ? "music:12x3 photos:6x2 clock:6x2" : "photos:8x5 weather:4x2 dial:4x3";
             default: return "";   // Zen: the wallpaper and nothing on it
         }
     }
     static string Strip(string set)
     {
-        return set == "Cockpit" ? "dial:2x2 cpu:5x1 gpu:5x1 memory:5x1 network:5x1" : set == "Focus" ? "calendar:3x2 notes:5x2 weather:4x1 timer:4x1" : "music:6x2 games:6x2";
+        return set == "Cockpit" ? "dial:2x2 cpu:5x1 gpu:5x1 memory:5x1 network:5x1" : set == "Focus" ? "calendar:3x2 notes:5x2 weather:4x1 timer:4x1" : set == "Vinyl" ? "music:12x2" : "music:6x2 games:6x2";
     }
 
     // The time in the middle, and what plays under it.
@@ -161,10 +171,43 @@ static class Widgets
     {
         bool side = board.StartsWith("side"), first = board == "side";
         string lights = home == null || home.Lights.Installed ? "lights" : "notes", text = null;
+        if (board == "home") return Page(home, screens, strip, cols, rows);
+        if (board == PanelWindow.Notices) text = "notices:4x" + Math.Max(1, Math.Min(3, rows - 2)) + " calendar:4x2";
+        if (board == PanelWindow.Quick) text = "switches:4x2 music:4x1" + (lights == "lights" ? " lights:4x1" : "");
         if (side && screens == "Minimal") text = Minimal(first, cols, rows);
         else if (side && screens != "Console") return Stretch(Screen(screens, first, lights), home, cols, rows, 5);
         else if (board == "strip" && strip != "Standard") return Stretch(Strip(strip), home, cols, rows, 2);
         return Cells.Pack((text != null ? Make(text) : Standard(board, home, cols, rows)).Where(s => home == null || Find(s.Kind).Fits(home)), cols, rows);
+    }
+
+    // The widgets of the layouts made for the whole page, on twelve cells across and three down.
+    static string Whole(string set)
+    {
+        switch (set)
+        {
+            case "Corners": return "clock:4x1@0,0 weather:3x1@9,0 music:4x1@0,2 quick:3x1@9,2";
+            case "Column": return "weather:4x1@8,0 calendar:4x2@8,1";
+            case "Magazine": return "games:7x3@0,0 clock:5x1@7,0 weather:5x1@7,1 notes:5x1@7,2";
+            case "Morning": return "weather:5x2@0,0 notices:5x1@0,2 calendar:3x3@5,0 notes:4x3@8,0";
+            default: return null;
+        }
+    }
+
+    // Any other set on the whole home page starts as it looked before: the large clock where it stood, or else the strip in its lowest rows.
+    static List<Spot> Page(HomeWindow home, string screens, string strip, int cols, int rows)
+    {
+        if (Whole(strip) != null) return Stretch(Whole(strip), home, cols, rows, 3);
+        var all = new List<Spot>();
+        bool clock = Look.Text("clock") == "Centre";
+        if (clock) all.AddRange(Cells.Pack(Make(cols < 6 || rows < 2 ? "clock:3x1" : "clock:6x2@" + (cols - 6) / 2 + "," + (rows > 3 ? 1 : 0)), cols, rows));
+        if (clock && Look.List(Board.KeyOf("strip", screens, strip)) == null) return all;
+        int high = Math.Min(2, rows);
+        foreach (Spot s in Board.Of(home, "strip", screens, strip, cols, high))
+        {
+            s.Y += rows - high;
+            if (all.All(x => x.Kind != s.Kind) && (Cells.Free(all, s, cols, rows) || Cells.Settle(all, s, cols, rows))) all.Add(s);
+        }
+        return all;
     }
 
     // Laid out on twelve cells and then drawn out to the width and height there is, so that no edge stays empty.
@@ -287,11 +330,22 @@ class CalendarWidget : Widget
     }
     Border Small(string glyph, string name, int by) { Border b = Button(glyph, name, 34, delegate { step += by; shown = DateTime.MinValue; Tick(); }); b.Background = Ui.Fill(1); b.Margin = new Thickness(0); return b; }
 
+    // The first day of a month and how many it has, by the calendar Windows is set to, as for the clock: in Saudi Arabia and
+    // Iran the months are others than ours. Steps past the end of a calendar stay in the month of today.
+    public static DateTime First(DateTime day, int step, System.Globalization.Calendar by, out int days)
+    {
+        DateTime first = by.AddDays(day, 1 - by.GetDayOfMonth(day));
+        try { if (step != 0) { first = by.AddMonths(first, step); first = by.AddDays(first, 1 - by.GetDayOfMonth(first)); } } catch (ArgumentException) { }
+        days = by.GetDaysInMonth(by.GetYear(first), by.GetMonth(first), by.GetEra(first));
+        return first;
+    }
+
     public override void Tick()
     {
-        DateTime now = DateTime.Today, first = new DateTime(now.Year, now.Month, 1).AddMonths(step);
+        if (today != DateTime.Today) step = 0;
+        int many;
+        DateTime now = DateTime.Today, first = First(now, step, CultureInfo.CurrentCulture.Calendar, out many);
         if (shown == first && today == now) return;
-        if (today != now) { step = 0; first = new DateTime(now.Year, now.Month, 1); }
         shown = first; today = now;
         string name = first.ToString("MMMM yyyy");
         month.Text = char.ToUpper(name[0]) + name.Substring(1);
@@ -300,7 +354,7 @@ class CalendarWidget : Widget
         int start = (int)format.FirstDayOfWeek, lead = ((int)first.DayOfWeek - start + 7) % 7;
         double size = Math.Min(19, High / 15);
         for (int i = 0; i < 7; i++) Put(format.ShortestDayNames[(start + i) % 7], 0, i, Math.Max(12, size - 2), Ui.Soft, false);
-        for (int d = 0; d < DateTime.DaysInMonth(first.Year, first.Month); d++) Put((d + 1).ToString(), 1 + (lead + d) / 7, (lead + d) % 7, size, Ui.Fore, first.AddDays(d) == now);
+        for (int d = 0; d < many; d++) Put((d + 1).ToString(), 1 + (lead + d) / 7, (lead + d) % 7, size, Ui.Fore, first.AddDays(d) == now);
     }
 
     void Put(string text, int row, int column, double size, Brush colour, bool marked)
@@ -319,6 +373,12 @@ class TimerWidget : Widget
     static TimeSpan left = TimeSpan.FromMinutes(10);
     static bool going;
     static DispatcherTimer bell;
+    static TimeSpan whole = left;           // how long it was when it began
+
+    // The room's lights can show how much is left: they get dimmer, and blink once at the end. It is seen with a headset on.
+    public static Action<int, int> ToLights = delegate { };   // the seconds that are left, and of how many. 0 takes it back
+    public static void Share(bool on) { ToLights(on && going ? Math.Max(1, (int)Math.Ceiling(Left.TotalSeconds)) : 0, (int)Math.Ceiling(whole.TotalSeconds)); }
+
     readonly TextBlock time = Ui.Bold("", 46);
     Border start;
     public override int Every { get { return 1; } }
@@ -337,23 +397,26 @@ class TimerWidget : Widget
     }
 
     static TimeSpan Left { get { return going ? end - DateTime.Now : left; } }
-    void Add(int minutes)
+    public void Add(int minutes)
     {
         TimeSpan now = TimeSpan.FromMinutes(Math.Max(1, Math.Min(600, (minutes > 0 ? Math.Floor(Left.TotalMinutes / 5 + 0.01) : Math.Ceiling(Left.TotalMinutes / 5 - 0.01)) * 5 + minutes)));
         left = now; end = DateTime.Now + now; Tick();
+        whole = going && whole > now ? whole : now;
         if (going) Ring();
+        if (going) Told();
     }
-    void Toggle()
+    public void Toggle()
     {
         if (going) { left = Left; going = false; if (bell != null) bell.Stop(); } else { end = DateTime.Now + left; going = true; Ring(); }
-        Tick();
+        Tick(); Told();
     }
+    static void Told() { if (Look.On("timerLights")) Share(true); }
     void Ring()
     {
         HomeWindow home = Home;
         if (bell != null) bell.Stop();
         bell = new DispatcherTimer { Interval = Left > TimeSpan.Zero ? Left : TimeSpan.Zero };
-        bell.Tick += delegate { bell.Stop(); going = false; left = TimeSpan.FromMinutes(10); Sounds.Play("bell"); home.Say("The time is up"); };
+        bell.Tick += delegate { bell.Stop(); going = false; whole = left = TimeSpan.FromMinutes(10); Sounds.Play("bell"); home.Tell("The time is up", 10); };
         bell.Start();
     }
     public override void Tick()
@@ -445,7 +508,7 @@ class WeatherWidget : Widget
     static async Task<Map> Get(string url)
     {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;   // TLS 1.2, which this .NET does not use by itself
-        using (var web = new WebClient { Encoding = Encoding.UTF8 }) return (Map)json.DeserializeObject(await web.DownloadStringTaskAsync(url));
+        using (var web = new WebClient { Encoding = Encoding.UTF8 }) return (Map)json.DeserializeObject(await Web.Within(web, web.DownloadStringTaskAsync(url)));
     }
 
     static bool Warm { get { string unit = Look.Text("degrees"); return unit == "Fahrenheit" || unit != "Celsius" && !RegionInfo.CurrentRegion.IsMetric; } }
@@ -647,6 +710,7 @@ class LightsWidget : Widget
     readonly List<Border> dots = new List<Border>();
     readonly TextBlock note = Ui.Text("", 17, null);
     Border power, match;
+    StackPanel dim, colors;
     Level brightness;
 
     protected override UIElement Build()
@@ -660,21 +724,22 @@ class LightsWidget : Widget
         controls.Children.Add(match); controls.Children.Add(Button("", "Next wallpaper", 60, Home.NextWallpaper));
         controls.Children.Add(Button("", "Menu", 60, delegate { Home.OpenMenu(); }));
         note.Opacity = 0.8; note.VerticalAlignment = VerticalAlignment.Center; note.Margin = new Thickness(14, 0, 0, 0); note.MaxWidth = Math.Max(60, Wide - 76 * controls.Children.Count - 20);
+        note.MouseLeftButtonUp += delegate { if (Home.Lights.Online) return; try { Lights.OpenApp(); note.Text = "Starting"; } catch (Exception e) { note.Text = e.Message; } };
         controls.Children.Add(note);
         controls.Margin = new Thickness(-8, 0, 0, 0);
         brightness = new Level(Math.Min(560, inner - 60), delegate(double v) { Change(lights.SetBrightness((int)Math.Round(Math.Max(1, v * 100)))); });
-        StackPanel dim = Row(At(Ui.Glyph("", 22), 0, 0, 18, 0), brightness);
+        dim = Row(At(Ui.Glyph("", 22), 0, 0, 18, 0), brightness);
         lights.Changed += Show; OnLeave(delegate { lights.Changed -= Show; });
         StackPanel all;
         if (tall)
         {
-            var colors = Row();
+            colors = Row();
             colors.Margin = new Thickness(-7, 28, 0, 22);
             int count = Math.Min(Palette.Length, (int)((Wide + 14) / 77));
             for (int i = 0; i < count; i++)
             {
                 string hex = Palette[i];
-                var dot = new Border { Width = 56, Height = 56, CornerRadius = new CornerRadius(28), Margin = new Thickness(7, 0, 14, 0), Cursor = Cursors.Hand, Tag = hex, BorderThickness = new Thickness(4), Background = Ui.Solid(Look.Parse(hex)) };
+                var dot = new PressBox { Width = 56, Height = 56, CornerRadius = new CornerRadius(28), Margin = new Thickness(7, 0, 14, 0), Cursor = Cursors.Hand, Tag = hex, BorderThickness = new Thickness(4), Background = Ui.Solid(Look.Parse(hex)) };
                 HomeWindow.Click(dot, Names[i], delegate { Change(lights.Pick(hex)); });
                 dots.Add(dot); colors.Children.Add(dot);
             }
@@ -693,11 +758,16 @@ class LightsWidget : Widget
     void Show()
     {
         Lights l = Home.Lights;
-        Lit(power, l.Online && l.Power); Lit(match, l.Match);
-        note.Text = !l.Online ? "KB.Setup is not running" : l.Match ? "Following the wallpaper" : "";
+        Lit(power, l.Online && l.Power); Lit(match, l.Online && l.Match);
+        // Without it nothing here works, so the text is what helps.
+        note.Text = !l.Online ? "Start KB.Setup" : l.Match ? "Following the wallpaper" : "";
+        note.TextDecorations = l.Online ? null : TextDecorations.Underline;
+        note.Cursor = l.Online ? null : Cursors.Hand;
+        note.ToolTip = l.Online ? null : "The lights need KB.Setup, and it is not running";
+        foreach (FrameworkElement part in new FrameworkElement[] { power, match, dim, colors }) if (part != null) { part.Opacity = l.Online ? 1 : 0.35; part.IsHitTestVisible = l.Online; }
         foreach (Border dot in dots)
             dot.BorderBrush = l.Online && !l.Match && string.Equals((string)dot.Tag, l.Color, StringComparison.OrdinalIgnoreCase) ? (Brush)Ui.Fore : Brushes.Transparent;
-        if (!brightness.Dragging) brightness.Value = l.Brightness / 100.0;
+        if (!brightness.Dragging) brightness.Value = l.Online ? l.Brightness / 100.0 : 0;
     }
 }
 
@@ -708,9 +778,13 @@ class NoticesWidget : Widget
     protected override bool Bare { get { return true; } }
     protected override UIElement Build()
     {
-        var list = new NoticeList(Home.Notices, (int)((High + 9) / 75)) { VerticalAlignment = VerticalAlignment.Bottom };
+        // In the window from the bar all of them, from the top. Elsewhere as many as there is room for, at the bottom.
+        var list = new NoticeList(Home.Notices, Panel ? int.MaxValue : (int)((High + 9) / 75), Panel) { VerticalAlignment = Panel ? VerticalAlignment.Top : VerticalAlignment.Bottom };
         OnLeave(list.Stop);
-        return list;
+        if (!Panel) return list;
+        var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false };
+        Ui.Fade(scroll);
+        return scroll;
     }
 }
 
@@ -736,7 +810,7 @@ class GamesWidget : Widget
         {
             Item game = one;
             ImageSource cover = game.CoverFile == null ? null : Pictures.Load(game.CoverFile, (int)(wide * 1.5));
-            var face = new Border { Width = wide, Height = tall, Margin = new Thickness(row.Children.Count == 0 ? 0 : 14, 0, 0, 0), Background = cover != null ? (Brush)Ui.Picture(cover) : Ui.Tile(game.Tint), Cursor = Cursors.Hand };
+            var face = new PressBox { Width = wide, Height = tall, Margin = new Thickness(row.Children.Count == 0 ? 0 : 14, 0, 0, 0), Background = cover != null ? (Brush)Ui.Picture(cover) : Ui.Tile(game.Tint), Cursor = Cursors.Hand };
             if (cover == null && game.Image != null) face.Child = new Image { Source = game.Image, Width = wide * 0.55, Height = wide * 0.55 };
             row.Children.Add(HomeWindow.Click(Ui.Round(face, 18), "Play " + game.Label, delegate { Home.OpenGame(game); }));
         }
@@ -763,7 +837,7 @@ class AppsWidget : Widget
         foreach (Item one in apps)
         {
             Item app = one;
-            var face = new Border { Width = size, Height = size, Margin = new Thickness(6), Background = Ui.Tile(app.Tint), Cursor = Cursors.Hand };
+            var face = new PressBox { Width = size, Height = size, Margin = new Thickness(6), Background = Ui.Tile(app.Tint), Cursor = Cursors.Hand };
             System.Windows.Documents.TextElement.SetForeground(face, Brushes.White);
             face.Child = app.Image != null ? (UIElement)new Image { Source = app.Image, Width = size * 0.56, Height = size * 0.56 } : new TextBlock { Text = app.Label.Substring(0, 1), FontSize = 30, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(HomeWindow.Click(Ui.Round(face, 22), app.Label, delegate { Home.OpenApp(app); }));
@@ -771,7 +845,7 @@ class AppsWidget : Widget
     }
 }
 
-// Chooses what the main monitor shows. PC only switches the picture; PS5 also wakes the console.
+// Chooses what a monitor shows: the PC, or the other device that is connected to it.
 class Ps5Widget : Widget
 {
     readonly Border[] parts = new Border[2];
@@ -782,11 +856,12 @@ class Ps5Widget : Widget
         var both = new Grid();
         for (int i = 0; i < 2; i++)
         {
-            string name = i == 0 ? "PC" : "PS5";
+            string name = i == 0 ? "PC" : Home.Ps5.Kind;
             TextBlock text = Ui.Bold(name, 24);
+            text.TextTrimming = TextTrimming.CharacterEllipsis;
             text.HorizontalAlignment = HorizontalAlignment.Center; text.VerticalAlignment = VerticalAlignment.Center;
-            parts[i] = Ui.Round(new Border { Cursor = Cursors.Hand, Child = text }, 22);
-            HomeWindow.Click(parts[i], "Monitor: " + name, i == 0 ? new Action(Home.ShowPc) : Home.PlayStation5);
+            parts[i] = Ui.Round(new PressBox { Cursor = Cursors.Hand, Child = text }, 22);
+            HomeWindow.Click(parts[i], "Monitor: " + name, i == 0 ? new Action(Home.ShowPc) : Home.SwitchMonitor);
             both.ColumnDefinitions.Add(new ColumnDefinition());
             Grid.SetColumn(parts[i], i);
             both.Children.Add(parts[i]);
@@ -804,8 +879,12 @@ class Ps5Widget : Widget
         for (int i = 0; i < 2; i++)
         {
             bool on = Home.Ps5.OnScreen == (i == 1);
+            string name = i == 0 ? "PC" : Home.Ps5.Kind;
+            var text = (TextBlock)parts[i].Child;
+            text.Text = name; text.FontSize = name.Length > 6 ? 18 : 24;
+            System.Windows.Automation.AutomationProperties.SetName(parts[i], "Monitor: " + name);
             parts[i].Background = on ? (Brush)Ui.Fore : Ui.Fill(1);
-            ((TextBlock)parts[i].Child).Foreground = on ? Ui.Ink : Ui.Soft;
+            text.Foreground = on ? Ui.Ink : Ui.Soft;
         }
     }
 }
@@ -968,15 +1047,28 @@ class BatteryWidget : Widget
 
 class NotesWidget : Widget
 {
+    TextBox box;
+    DispatcherTimer pause;
+
     protected override double Padding { get { return 20; } }
+    public override int Every { get { return 2; } }
+    // The same note can stand on several screens: what was written on another one is shown here too.
+    public override void Tick()
+    {
+        string saved = Look.Private("notes");
+        if (pause.IsEnabled || box.IsKeyboardFocusWithin || box.Text == saved) return;
+        box.Text = saved;
+        pause.Stop();
+    }
     protected override UIElement Build()
     {
-        var box = Fields.Text("Write something to remember");
+        box = Fields.Text("Write something to remember");
         box.AcceptsReturn = true; box.TextWrapping = TextWrapping.Wrap; box.VerticalContentAlignment = VerticalAlignment.Top; box.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         box.Text = Look.Private("notes");
         // Saved when the typing pauses.
-        var pause = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        Action save = delegate { pause.Stop(); if (box.Text != Look.Private("notes")) Look.SetPrivate("notes", box.Text); };
+        pause = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        // Only when something was typed here since the last time: otherwise an old text would replace a newer one.
+        Action save = delegate { if (!pause.IsEnabled) return; pause.Stop(); if (box.Text != Look.Private("notes")) Look.SetPrivate("notes", box.Text); };
         pause.Tick += delegate { save(); };
         box.TextChanged += delegate { pause.Stop(); pause.Start(); };
         OnLeave(save);
@@ -999,7 +1091,7 @@ class PhotosWidget : Widget
     {
         Ui.Round(face, 31);
         face.Background = Ui.Fill(1); face.Cursor = Cursors.Hand;
-        HomeWindow.Click(face, "Next photo", delegate { turn = 0; Tick(); });
+        HomeWindow.Click(face, "Next photo", delegate { if (Look.Private("photos") == "") Choose(); else { turn = 0; Tick(); } });
         var menu = new ContextMenu();
         var choose = new MenuItem { Header = "Choose a folder with photos" };
         choose.Click += delegate { Choose(); };
@@ -1010,8 +1102,8 @@ class PhotosWidget : Widget
 
     void Choose()
     {
-        using (var ask = new System.Windows.Forms.FolderBrowserDialog { Description = "The folder with your photos", SelectedPath = Look.Private("photos") })
-            if (ask.ShowDialog() == System.Windows.Forms.DialogResult.OK) { Look.SetPrivate("photos", ask.SelectedPath); files = null; turn = 0; Tick(); }
+        string chosen = Files.AskFolder(Home, "The folder with your photos", Look.Private("photos"));
+        if (chosen != null) { Look.SetPrivate("photos", chosen); files = null; turn = 0; Tick(); }
     }
 
     // A new one every five minutes.
@@ -1021,7 +1113,7 @@ class PhotosWidget : Widget
         string folder = Look.Private("photos");
         if (folder == "")
         {
-            TextBlock text = Ui.Text("Right-click to choose a folder", 17, Ui.Soft);
+            TextBlock text = Ui.Text("Choose a folder with photos", 17, Ui.Soft);
             text.HorizontalAlignment = HorizontalAlignment.Center;
             face.Child = Column(Ui.Glyph("", 40), At(text, 0, 14, 0, 0));
             return;
@@ -1055,5 +1147,5 @@ class QuickWidget : Widget
         foreach (Border b in keys.Take(count)) { b.Margin = new Thickness(8); all.Children.Add(b); }
         return all;
     }
-    static void Open(string what) { try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true }); } catch (Exception) { } }
+    static void Open(string what) { try { Ui.Start(what); } catch (Exception) { } }
 }

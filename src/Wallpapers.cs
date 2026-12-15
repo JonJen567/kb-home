@@ -257,10 +257,14 @@ static class Wallpapers
         return Task.Run(delegate { Put(picture); return NameOf(picture); });
     }
 
+    // A file that a wallpaper names in its own description. A stranger wrote that, so only a file right beside it counts: for a
+    // path on another PC, Windows would go there and try to sign in with this person's account.
+    public static string Beside(string folder, string name) { return string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ? null : Path.Combine(folder, name); }
+
     public static string[] Colors()
     {
         string source, id = Covers ? Showing() : null;
-        if (id != null) { object preview = Inside(Read(Path.Combine(workshop, id, "project.json")), "preview"); source = preview is string ? Path.Combine(workshop, id, (string)preview) : null; }
+        if (id != null) { object preview = Inside(Read(Path.Combine(workshop, id, "project.json")), "preview"); source = Beside(Path.Combine(workshop, id), preview as string); }
         else source = Picture();
         if (string.IsNullOrEmpty(source) || !File.Exists(source)) return White;
         var picture = new BitmapImage();

@@ -6,6 +6,7 @@ update-key.private
 guide
 apps.txt
 games.txt
+game-marks.txt
 look.json
 looks/
 lights.json
@@ -17,4 +18,10 @@ update/
 sounds-on
 windows-*
 error.log
+errors.log
 crashes.log
+start.profile
+screens
+taskbar
+look.json.*
+lights.json.*

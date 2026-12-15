@@ -20,3 +20,11 @@
 
 	Follow on Twitter for updates:
 	http://twitter.com/KenneyNL
+
+			------------------------------
+
+	The files here are made from four packs by Kenney, all CC0:
+	drops, clicks, round: Interface Sounds (1.0)
+	switches: UI Audio, and its bell from Interface Sounds
+	tones: Digital Audio
+	knocks: Impact Sounds (1.0)

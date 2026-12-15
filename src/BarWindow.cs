@@ -17,7 +17,10 @@ using System.Windows.Threading;
 static class WindowsTaskbar
 {
     const int Layered = 0x80000, ClickThrough = 0x20;
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLong(IntPtr h, int index);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] static extern IntPtr GetWindowLong(IntPtr h, int index);
+    // The style of a window (-16) or the rest of it (-20). The highest bit stands for a popup, so it has to be cut to 32 bits and not converted.
+    public static int StyleOf(IntPtr h, int index) { return Cut(GetWindowLong(h, index)); }
+    public static int Cut(IntPtr style) { return unchecked((int)style.ToInt64()); }
     [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLong(IntPtr h, int index, IntPtr value);
     [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr h, int key, byte alpha, int flags);
 
@@ -29,22 +32,39 @@ static class WindowsTaskbar
     }
 
     // Cheap to call often: it only acts on a taskbar that is not in the wanted state, such as a new one after Explorer restarts.
-    public static void Hide(bool hide)
+    // For a short look at it, peek leaves what the person had chosen for later.
+    public static void Hide(bool hide, bool peek = false)
     {
         bool changed = false;
         foreach (IntPtr h in All())
         {
-            int style = (int)GetWindowLong(h, -20);
+            int style = StyleOf(h, -20);
             if (((style & ClickThrough) != 0) == hide) continue;
             changed = true;
             SetWindowLong(h, -20, (IntPtr)(hide ? style | Layered | ClickThrough : (style | Layered) & ~ClickThrough));
             SetLayeredWindowAttributes(h, 0, (byte)(hide ? 0 : 255), 2);
         }
-        if (changed) Desktop.HideTaskbar = hide;   // lets other windows use the space
+        string kept = Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location), "taskbar");
+        if (changed || !hide && !peek && File.Exists(kept)) Keep(kept, hide, peek, () => Desktop.HideTaskbar, on => Desktop.HideTaskbar = on);
+    }
+
+    // Windows' own "hide the taskbar" lets other windows use the space. What the person had chosen is kept in a file until it is put
+    // back, also through a crash. A file that cannot be used must never be the reason that the taskbar stays away.
+    public static void Keep(string kept, bool hide, bool peek, Func<bool> chosen, Action<bool> set)
+    {
+        bool back = false;
+        try
+        {
+            if (hide && !File.Exists(kept)) File.WriteAllText(kept, chosen() ? "hides" : "stays");
+            back = !hide && !peek && File.Exists(kept) && File.ReadAllText(kept) == "hides";
+        }
+        catch (Exception) { }
+        set(hide || back);
+        if (!hide && !peek) try { File.Delete(kept); } catch (Exception) { }
     }
 }
 
-// Space at an edge of the main screen that no maximised window lies under, as Windows gives its own taskbar. Windows takes it
+// Space at an edge of a screen that no maximised window lies under, as Windows gives its own taskbar. Windows takes it
 // back by itself when the window it belongs to is gone.
 class KeptSpace
 {
@@ -52,39 +72,49 @@ class KeptSpace
     struct Data { public int size; public IntPtr window; public uint message, edge; public Native.RECT rect; public IntPtr state; }
     [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint message, ref Data data);
 
-    [DllImport("user32.dll")] static extern bool SystemParametersInfo(int what, int size, out Native.RECT rect, int flags);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Info { public int size; public Native.RECT all, free; public int flags; }
+    [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref Info info);
 
     IntPtr window;
     Native.RECT had;
-    bool atTop;
+    int edge;   // 0 to 3: left, top, right and bottom, as Windows counts them
     int tries;
     DateTime checkedAt;
 
     // Windows can forget the space while its own taskbar is being hidden, so this asks for it again when it is not kept.
     public void Check()
     {
-        Native.RECT free;
         if (window == IntPtr.Zero || (DateTime.UtcNow - checkedAt).TotalSeconds < 2) return;
         checkedAt = DateTime.UtcNow;
-        if (!SystemParametersInfo(0x30, 0, out free, 0)) return;
-        if (atTop ? free.top >= had.bottom : free.bottom <= had.top) { tries = 0; return; }
+        var info = new Info { size = Marshal.SizeOf(typeof(Info)) };
+        if (!GetMonitorInfo(BarWindow.ScreenAt(had), ref info)) return;
+        if (edge == 0 ? info.free.left >= had.right : edge == 1 ? info.free.top >= had.bottom : edge == 2 ? info.free.right <= had.left : info.free.bottom <= had.top) { tries = 0; return; }
         if (++tries > 5) return;
         IntPtr h = window;
         Free(); Set(h);
     }
 
     // From and to are measured from the edge, in the points of the screen.
-    public void Take(IntPtr h, bool top, int from, int to)
+    public void Take(IntPtr h, int at, int from, int to) { Take(h, System.Windows.Forms.Screen.PrimaryScreen.Bounds, at, from, to); }
+    public void Take(IntPtr h, System.Drawing.Rectangle all, int at, int from, int to)
     {
-        System.Drawing.Rectangle all = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
-        var want = new Native.RECT { left = all.Left, right = all.Right, top = top ? all.Top + from : all.Bottom - to, bottom = top ? all.Top + to : all.Bottom - from };
+        Native.RECT want = Part(all, at, from, to);
         if (window == h && had.top == want.top && had.bottom == want.bottom && had.left == want.left && had.right == want.right) return;
-        had = want; atTop = top; tries = 0;
+        had = want; edge = at; tries = 0;
         Set(h);
+    }
+    public static Native.RECT Part(System.Drawing.Rectangle all, int at, int from, int to)
+    {
+        return new Native.RECT
+        {
+            left = at == 2 ? all.Right - to : at == 0 ? all.Left + from : all.Left, right = at == 0 ? all.Left + to : at == 2 ? all.Right - from : all.Right,
+            top = at == 3 ? all.Bottom - to : at == 1 ? all.Top + from : all.Top, bottom = at == 1 ? all.Top + to : at == 3 ? all.Bottom - from : all.Bottom
+        };
     }
     void Set(IntPtr h)
     {
-        var d = new Data { size = Marshal.SizeOf(typeof(Data)), window = h, message = 0x8000 + 77, edge = atTop ? 1u : 3u };
+        var d = new Data { size = Marshal.SizeOf(typeof(Data)), window = h, message = 0x8000 + 77, edge = (uint)edge };
         if (window != h) { Free(); SHAppBarMessage(0, ref d); window = h; }
         d.rect = had;
         SHAppBarMessage(3, ref d);
@@ -103,6 +133,7 @@ class Kept
 {
     public string Label, Target, Path, Program;   // Path: what to open. Program: its file, when it is known
     public AppEntry Entry;
+    public bool Folder { get { return BarFolder.Is(Path); } }
     public string Line { get { return Label + " | " + Target; } }
 }
 
@@ -111,13 +142,17 @@ class BarWindow : Window
 {
     readonly HomeWindow home;
     readonly StackPanel windows = new StackPanel { Orientation = Orientation.Horizontal };
-    readonly TextBlock clock = new TextBlock { FontSize = 17, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Right }, date = new TextBlock { FontSize = 12, Opacity = 0.7, TextAlignment = TextAlignment.Right };
+    readonly TextBlock clock = ClockText(), date = DateText();
+    public static TextBlock ClockText() { return new TextBlock { FontSize = 17, FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Right }; }
+    public static TextBlock DateText() { return new TextBlock { FontSize = 12, Opacity = 0.7, TextAlignment = TextAlignment.Right }; }
     readonly Border face = new Border { BorderBrush = Ui.Fill(40), Background = Ui.Bar };
+    Border island;   // the piece with the programs
     readonly Grid room = new Grid();   // a little larger than the bar, for icons that grow
     readonly KeptSpace space = new KeptSpace();
     TopLine line;
     // Often only while something can happen. Otherwise Windows tells when another window comes to the front.
     static readonly TimeSpan Quick = TimeSpan.FromMilliseconds(50), Watchful = TimeSpan.FromMilliseconds(100), Slow = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan Calm = TimeSpan.FromMilliseconds(250);   // during a game, when a bar waits at the edge of another screen
     readonly DispatcherTimer timer = new DispatcherTimer { Interval = Slow }, quiet = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.2) };
     delegate void FrontChanged(IntPtr hook, uint what, IntPtr h, int part, int child, uint thread, uint time);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint from, uint to, IntPtr module, FrontChanged run, int process, int thread, int flags);
@@ -127,9 +162,9 @@ class BarWindow : Window
     bool? enabled;
     readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>();
     readonly Dictionary<IntPtr, bool> startWindows = new Dictionary<IntPtr, bool>();
-    string shown = "";
+    string shown = "", shownTitles = "";
     IntPtr handle, lastFront;
-    DateTime lastWanted, lastList, peekUntil, lastOver;
+    DateTime lastWanted, lastList, peekUntil, lastOver, shut;
     readonly System.Windows.Controls.Primitives.Popup choices = new System.Windows.Controls.Primitives.Popup { AllowsTransparency = true }, note = new System.Windows.Controls.Primitives.Popup { AllowsTransparency = true, IsHitTestVisible = false };
     readonly StackPanel options = new StackPanel();
     readonly TextBlock noteText = new TextBlock { FontSize = 15, Margin = new Thickness(16, 9, 16, 9) };
@@ -145,8 +180,6 @@ class BarWindow : Window
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h, int command);
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, int flags, IntPtr extra);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attribute, out int value, int size);
     [DllImport("user32.dll")] static extern IntPtr SendMessageTimeout(IntPtr h, int message, IntPtr w, IntPtr l, int flags, int wait, out IntPtr result);
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int id);
@@ -157,34 +190,33 @@ class BarWindow : Window
     public BarWindow(HomeWindow owner)
     {
         home = owner;
+        filler = new Filler(h => FillsScreen(h, System.Windows.Forms.Screen.PrimaryScreen.Bounds), () => System.Windows.Forms.Screen.PrimaryScreen.Bounds);
         Title = "KB.Home bar";
         Flat(this);
         room.Children.Add(face);
         Content = room;
         choices.Child = Sheet(options);
         note.Child = Sheet(noteText);
+        choices.Closed += delegate { shut = DateTime.Now; };
         IsVisibleChanged += delegate { if (!IsVisible) choices.IsOpen = note.IsOpen = false; };
         SizeChanged += delegate { Place(); };
-        timer.Tick += delegate { Tick(); };
+        timer.Tick += delegate { Errors.Catch(Tick); };
         quiet.Tick += delegate { quiet.Stop(); note.IsOpen = false; };
-        face.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { if (!e.Handled) OfferBar(); };
+        face.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { if (!e.Handled) OfferBar(face); };
         MouseWheel += delegate(object s, MouseWheelEventArgs e) { if (Look.On("barScroll")) Louder(e.Delta > 0 ? 1 : -1); };
-        windows.MouseMove += delegate { Grow(true); };
-        windows.MouseLeave += delegate { Grow(false); };
+        windows.MouseMove += delegate { Grow(windows, true); };
+        windows.MouseLeave += delegate { Grow(windows, false); };
         Build();
     }
 
     // A window without a frame that lies over the others and is in no list of windows.
     public static void Flat(Window w)
     {
-        w.WindowStyle = WindowStyle.None; w.AllowsTransparency = true; w.Background = Brushes.Transparent; w.ResizeMode = ResizeMode.NoResize;
-        w.ShowInTaskbar = false; w.ShowActivated = false; w.Topmost = true;
-        w.WindowStartupLocation = WindowStartupLocation.Manual; w.UseLayoutRounding = true;
-        Fonts.Wear(w); w.Foreground = Ui.Fore;
+        Ui.Own(w); w.ShowActivated = false;
         w.SourceInitialized += delegate
         {
             IntPtr h = new WindowInteropHelper(w).Handle;
-            WindowsTaskbar.SetWindowLong(h, -20, (IntPtr)((int)WindowsTaskbar.GetWindowLong(h, -20) | 0x08000000 | 0x80));   // a click does not take the keyboard
+            WindowsTaskbar.SetWindowLong(h, -20, (IntPtr)(WindowsTaskbar.StyleOf(h, -20) | 0x08000000 | 0x80));   // a click does not take the keyboard
         };
     }
 
@@ -198,71 +230,141 @@ class BarWindow : Window
 
     // ---- What has been chosen ----
 
-    static string When { get { return Look.Text("barShow"); } }
-    static bool Always { get { return When == "Always"; } }
-    static bool OnTop { get { return Look.Text("barPlace") == "Top"; } }
+    public static string When { get { return Look.Text("barShow"); } }
+    public static bool Always { get { return When == "Always"; } }
+    // The edge of the screen it stands at: 0 to 3 for left, top, right and bottom.
+    public static int Edge { get { string p = Look.Text("barPlace"); return p == "Left" ? 0 : p == "Top" ? 1 : p == "Right" ? 2 : 3; } }
+    public static bool OnTop { get { return Edge == 1; } }
+    public static bool Upright { get { return Edge % 2 == 0; } }   // at the left or right, with everything under each other
+    public static Orientation Along { get { return Upright ? Orientation.Vertical : Orientation.Horizontal; } }
+    // Where what belongs to the bar opens: away from the edge.
+    static System.Windows.Controls.Primitives.PlacementMode Inward
+    {
+        get { return new[] { System.Windows.Controls.Primitives.PlacementMode.Right, System.Windows.Controls.Primitives.PlacementMode.Bottom, System.Windows.Controls.Primitives.PlacementMode.Left, System.Windows.Controls.Primitives.PlacementMode.Top }[Edge]; }
+    }
+    // Something on one side of a part: on the side towards the edge, or on the other one.
+    static Thickness Toward(double much, bool edge)
+    {
+        int at = edge ? Edge : (Edge + 2) % 4;
+        return new Thickness(at == 0 ? much : 0, at == 1 ? much : 0, at == 2 ? much : 0, at == 3 ? much : 0);
+    }
     static bool Wide { get { return Look.Text("barShape") == "Full width"; } }
-    static double Large { get { string s = Look.Text("barSize"); return Look.Size * (s == "Small" ? 0.8 : s == "Large" ? 1.25 : 1); } }
-    static double Gap { get { return Wide ? 0 : 4; } }
-    static double Thick { get { return (Wide ? 53 : 58) * Large; } }
+    static double Large { get { string s = Look.Text("barSize"); return Within(Look.Size * (s == "Small" ? 0.8 : s == "Large" ? 1.25 : 1), Upright, SystemParameters.PrimaryScreenHeight - (Look.On("topLine") ? Math.Round(TopLine.High * Look.Size) : 0)); } }
+    // With every button, the time and three programs an upright bar is about 560 high. Its size ends where the screen does.
+    public static double Within(double large, bool upright, double high) { return upright ? Math.Min(large, high / 570) : large; }
+    static bool Apart { get { return Look.Text("barShape") == "Islands"; } }   // the buttons, the programs and the time each on a piece of their own
+    public static double Gap { get { return Wide ? 0 : 4; } }
+    public static double Thick { get { return (Wide ? 53 : 58) * Large; } }
     bool HasLine { get { return Enabled && Look.On("topLine"); } }
     double LineHigh { get { return HasLine ? Math.Round(TopLine.High * Look.Size) : 0; } }
 
     // How far from its edge something has to stay to be clear of the bar, for the app menu.
     public bool Above { get { return Enabled && OnTop; } }
-    public double Clear { get { return (Above ? LineHigh : 0) + (Enabled ? Thick + Gap + 12 : 74); } }
+    public double Clear { get { return Enabled && Upright ? 12 : (Above ? LineHigh : 0) + (Enabled ? Thick + Gap + 12 : 74); } }
     public double ClearTop { get { return Above ? Clear : LineHigh + 12; } }
+    public double ClearLeft { get { return Enabled && Edge == 0 ? Thick + Gap + 12 : 12; } }
+    public double ClearRight { get { return Enabled && Edge == 2 ? Thick + Gap + 12 : 12; } }
+    public bool Beside { get { return Enabled && Upright; } }
     // What the bar takes from the screen all the time.
-    public double Foot { get { return Enabled && Always && !OnTop ? Thick + 2 * Gap : 0; } }
+    public double Foot { get { return Enabled && Always && Edge == 3 ? Thick + 2 * Gap : 0; } }
+    public double Flank { get { return Beside && Always ? Thick + 2 * Gap : 0; } }
     public double Head { get { return LineHigh + (Enabled && Always && OnTop ? Thick + 2 * Gap : 0); } }
 
     // Puts the parts together the way they are chosen.
     void Build()
     {
-        foreach (UIElement part in new UIElement[] { windows, clock, date }) { var old = VisualTreeHelper.GetParent(part) as Panel ?? LogicalTreeHelper.GetParent(part) as Panel; if (old != null) old.Children.Remove(part); }
-        var first = new StackPanel { Orientation = Orientation.Horizontal }; var last = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (FrameworkElement part in new FrameworkElement[] { windows, clock, date }) Ui.Free(part);
+        var first = new StackPanel { Orientation = Along }; var last = new StackPanel { Orientation = Along };
         if (Look.On("barHome")) first.Children.Add(Glyph("", "Home screen", delegate { Keys(0x44); }));   // Windows+D
         if (Look.On("barApps")) first.Children.Add(Glyph("", "All apps", delegate { home.AppMenu.Toggle(); }));
         if (Look.On("barMenu")) last.Children.Add(Glyph("", "Menu", home.OpenMenu));
-        if (Look.On("barQuick")) last.Children.Add(Glyph("", "Network, sound and Bluetooth", delegate { Keys(0x41); }));   // Windows+A
+        if (Look.On("barQuick")) last.Children.Add(Opens(PanelWindow.Quick, run => Glyph("", "Network, sound and Bluetooth", run)));
         if (Look.On("barTray")) last.Children.Add(Glyph("", "Windows taskbar, for hidden icons", Peek));
         var time = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        if (Look.On("barClock")) time.Children.Add(clock);
-        if (Look.On("barDate")) time.Children.Add(date);
-        if (time.Children.Count > 0) last.Children.Add(Tile(time, "Notifications and calendar", double.NaN, delegate { Keys(0x4E); }));   // Windows+N
+        if (Look.On("barClock")) time.Children.Add(Narrow(clock));
+        if (Look.On("barDate")) time.Children.Add(Narrow(date));
+        if (time.Children.Count > 0) last.Children.Add(Opens(PanelWindow.Notices, run => Tile(time, "Notifications and calendar", double.NaN, run)));
 
-        string side = Look.Text("barSide");
+        face.Child = Join(first.Children.Count > 0 ? first : null, windows, last.Children.Count > 0 ? last : null);
+        island = windows.Parent as Border;
+        Dress(this, room, face, new Size(SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight));
+        choices.Placement = note.Placement = Inward;
+        choices.HorizontalOffset = note.HorizontalOffset = Edge == 0 ? 10 : Edge == 2 ? -10 : 0;
+        choices.VerticalOffset = note.VerticalOffset = Edge == 1 ? 10 : Edge == 3 ? -10 : 0;
+        shown = ""; kept = null;
+    }
+
+    // The buttons, the programs and what stands at the end, in the shape that is chosen. The first and the last may be null.
+    public static UIElement Join(FrameworkElement first, StackPanel windows, FrameworkElement last)
+    {
+        var row = new StackPanel { Orientation = Along };
+        windows.Orientation = Along;
         if (Wide)
         {
-            // Like a taskbar: the apps where they were wanted, and the rest at the right end.
-            var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = side == "Left" ? HorizontalAlignment.Left : side == "Right" ? HorizontalAlignment.Right : HorizontalAlignment.Center };
-            row.Children.Add(first); row.Children.Add(windows);
-            last.HorizontalAlignment = side == "Right" ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            var all = new Grid(); all.Children.Add(row); all.Children.Add(last);
-            face.Child = all;
+            // Like a taskbar: the apps where they were wanted, and the rest at the right end, or the lower one.
+            string side = Look.Text("barSide");
+            if (Upright) row.VerticalAlignment = side == "Left" ? VerticalAlignment.Top : side == "Right" ? VerticalAlignment.Bottom : VerticalAlignment.Center;
+            else row.HorizontalAlignment = side == "Left" ? HorizontalAlignment.Left : side == "Right" ? HorizontalAlignment.Right : HorizontalAlignment.Center;
+            if (first != null) row.Children.Add(first);
+            row.Children.Add(windows);
+            var all = new Grid(); all.Children.Add(row);
+            if (last != null && side != "Left" && side != "Right") { Between(all, row, last); return all; }
+            if (last != null)
+            {
+                if (Upright) last.VerticalAlignment = side == "Right" ? VerticalAlignment.Top : VerticalAlignment.Bottom; else last.HorizontalAlignment = side == "Right" ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                all.Children.Add(last);
+            }
+            return all;
+        }
+        Func<UIElement, UIElement> on = part => Apart ? Island(part) : part;
+        if (first != null) { row.Children.Add(on(first)); row.Children.Add(Apart ? Space() : Line()); }
+        row.Children.Add(on(windows));
+        if (last != null) { row.Children.Add(Apart ? Space() : Line()); row.Children.Add(on(last)); }
+        return row;
+    }
+
+    // In the middle of the screen, until what stands at the end needs that place. Then it moves towards the beginning, as Windows does it.
+    static void Between(Grid all, FrameworkElement middle, FrameworkElement last)
+    {
+        var star = new GridLength(1, GridUnitType.Star);
+        var room = new System.Windows.Data.Binding(Upright ? "ActualHeight" : "ActualWidth") { Source = last };
+        if (Upright)
+        {
+            var end = new RowDefinition { Height = star };
+            end.SetBinding(RowDefinition.MinHeightProperty, room);
+            all.RowDefinitions.Add(new RowDefinition { Height = star }); all.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); all.RowDefinitions.Add(end);
+            Grid.SetRow(middle, 1); Grid.SetRow(last, 2); last.VerticalAlignment = VerticalAlignment.Bottom;
         }
         else
         {
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            row.Children.Add(first);
-            if (first.Children.Count > 0) row.Children.Add(Line());
-            row.Children.Add(windows);
-            if (last.Children.Count > 0) { row.Children.Add(Line()); row.Children.Add(last); }
-            face.Child = row;
+            var end = new ColumnDefinition { Width = star };
+            end.SetBinding(ColumnDefinition.MinWidthProperty, room);
+            all.ColumnDefinitions.Add(new ColumnDefinition { Width = star }); all.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); all.ColumnDefinitions.Add(end);
+            Grid.SetColumn(middle, 1); Grid.SetColumn(last, 2); last.HorizontalAlignment = HorizontalAlignment.Right;
         }
-        face.Padding = new Thickness(Wide ? 10 : 8, Wide ? 4 : 6, Wide ? 10 : 8, Wide ? 4 : 6);
-        face.BorderThickness = Wide ? new Thickness(0, OnTop ? 0 : 1, 0, OnTop ? 1 : 0) : new Thickness(1);
+        all.Children.Add(last);
+    }
+
+    // How it looks, on a screen this large.
+    public static void Dress(Window w, Grid room, Border face, Size screen)
+    {
+        double ends = Wide ? 10 : 8, sides = Wide ? 4 : 6;
+        face.Background = Apart ? null : Ui.Bar;
+        face.Padding = Apart ? new Thickness(0) : Upright ? new Thickness(sides, ends, sides, ends) : new Thickness(ends, sides, ends, sides);
+        face.BorderThickness = Apart ? new Thickness(0) : Wide ? Toward(1, false) : new Thickness(1);
         face.CornerRadius = new CornerRadius(Wide ? 0 : 24 * Look.Corner);
-        double more = Look.On("barGrow") ? 8 : 0;
-        face.Margin = new Thickness(0, OnTop ? 0 : more, 0, OnTop ? more : 0);
+        face.Margin = Toward(Look.On("barGrow") ? 8 : 0, false);
         face.SetValue(System.Windows.Documents.TextElement.ForegroundProperty, Ui.Fore);
         room.LayoutTransform = Large == 1 ? Transform.Identity : new ScaleTransform(Large, Large);
-        SizeToContent = Wide ? SizeToContent.Height : SizeToContent.WidthAndHeight;
-        if (Wide) Width = SystemParameters.PrimaryScreenWidth;
-        choices.Placement = note.Placement = OnTop ? System.Windows.Controls.Primitives.PlacementMode.Bottom : System.Windows.Controls.Primitives.PlacementMode.Top;
-        choices.VerticalOffset = note.VerticalOffset = OnTop ? 10 : -10;
-        shown = ""; kept = null;
+        w.SizeToContent = !Wide ? SizeToContent.WidthAndHeight : Upright ? SizeToContent.Width : SizeToContent.Height;
+        if (Wide && Upright) w.Height = screen.Height; else if (Wide) w.Width = screen.Width;
     }
+
+    static Border Island(UIElement part)
+    {
+        return new Border { Padding = new Thickness(6), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Bar, CornerRadius = new CornerRadius(22 * Look.Corner), Child = part };
+    }
+    static FrameworkElement Space() { return new Border { Width = 8, Height = 8 }; }   // without a background, so a click goes to what is behind
 
     // After something about it was changed.
     public void Renew()
@@ -288,13 +390,13 @@ class BarWindow : Window
     public void Start()
     {
         handle = new WindowInteropHelper(this).EnsureHandle();
-        front = delegate { lastList = DateTime.MinValue; Tick(); };
+        front = delegate { Dispatcher.BeginInvoke(new Action(delegate { lastList = DateTime.MinValue; Errors.Catch(Tick); })); };
         watch = SetWinEventHook(3, 3, IntPtr.Zero, front, 0, 0, 0);
         timer.Start();
         Hold(); Tick();
     }
 
-    public void Stop() { timer.Stop(); UnhookWinEvent(watch); space.Free(); if (line != null) line.End(); WindowsTaskbar.Hide(false); Close(); }
+    public void Stop() { timer.Stop(); UnhookWinEvent(watch); space.Free(); foreach (SecondBar one in others) one.End(); if (line != null) line.End(); WindowsTaskbar.Hide(false); Close(); }
 
     // Keeps the place of the bar free, and shows or takes away the line at the top.
     void Hold()
@@ -304,16 +406,48 @@ class BarWindow : Window
         if (HasLine && line == null) line = new TopLine(home, this);
         else if (!HasLine && line != null) { line.End(); line = null; }
         if (line != null) line.Place(k);
-        if (Enabled && Always) space.Take(handle, OnTop, (int)Math.Round((OnTop ? LineHigh : 0) * k), (int)Math.Round(((OnTop ? LineHigh : 0) + Thick + 2 * Gap) * k)); else space.Free();
+        if (Enabled && Always) space.Take(handle, Edge, (int)Math.Round((OnTop ? LineHigh : 0) * k), (int)Math.Round(((OnTop ? LineHigh : 0) + Thick + 2 * Gap) * k)); else space.Free();
+        Others();
     }
 
-    void Place()
+    void Place() { Stand(this, new Rect(0, 0, SystemParameters.PrimaryScreenWidth, SystemParameters.PrimaryScreenHeight), LineHigh); }
+
+    // At the edge of this screen that was chosen, with a line above it or none.
+    public static void Stand(Window w, Rect all, double line)
     {
         string side = Look.Text("barSide");
-        double wide = SystemParameters.PrimaryScreenWidth;
-        if (Wide) Width = wide;
-        Left = Wide ? 0 : side == "Left" ? Gap : side == "Right" ? wide - ActualWidth - Gap : Math.Round((wide - ActualWidth) / 2);
-        Top = OnTop ? LineHigh + Gap : SystemParameters.PrimaryScreenHeight - ActualHeight - Gap;
+        if (Wide && Upright) w.Height = all.Height - line; else if (Wide) w.Width = all.Width;
+        // Along the edge: at the beginning, at the end or in the middle.
+        Func<double, double, double> along = (room, own) => Wide ? 0 : side == "Left" ? Gap : side == "Right" ? room - own - Gap : Math.Round((room - own) / 2);
+        w.Left = all.X + (Edge == 0 ? Gap : Edge == 2 ? all.Width - w.ActualWidth - Gap : along(all.Width, w.ActualWidth));
+        w.Top = all.Y + (Edge == 1 ? line + Gap : Edge == 3 ? all.Height - w.ActualHeight - Gap : line + along(all.Height - line, w.ActualHeight));
+    }
+
+    // ---- The bars on the other screens ----
+
+    readonly List<SecondBar> others = new List<SecondBar>();
+    // What they take from their screen all the time.
+    public double Aside { get { return Enabled && Always && Look.On("barOthers") ? Thick + 2 * Gap : 0; } }
+
+    // One for each other screen, when that was chosen. Also after a screen came, went or was moved.
+    public void Others()
+    {
+        if (handle == IntPtr.Zero) return;
+        var places = Enabled && Look.On("barOthers") ? System.Windows.Forms.Screen.AllScreens.Where(s => !s.Primary).Select(s => s.Bounds).ToList() : new List<System.Drawing.Rectangle>();
+        foreach (SecondBar gone in others.Where(o => !places.Contains(o.Place)).ToList()) { gone.End(); others.Remove(gone); }
+        foreach (System.Drawing.Rectangle new_ in places.Where(p => !others.Any(o => o.Place == p))) others.Add(new SecondBar(this, new_));
+        foreach (SecondBar one in others) one.Renew();
+    }
+
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, int how);
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref Native.RECT rect, int how);
+    public static IntPtr ScreenAt(Native.RECT rect) { return MonitorFromRect(ref rect, 2); }
+
+    // The windows on this screen. One that is minimised belongs where it was before that.
+    public List<Open_> On(System.Drawing.Rectangle place)
+    {
+        IntPtr screen = ScreenAt(new Native.RECT { left = place.Left, top = place.Top, right = place.Right, bottom = place.Bottom });
+        return OpenWindows(false).Where(w => MonitorFromWindow(w.H, 2) == screen).ToList();
     }
 
     // Together with the app menu, not a moment after it.
@@ -323,18 +457,19 @@ class BarWindow : Window
     {
         if (handle == IntPtr.Zero) return;
         Follow();
-        bool busy = choices.IsOpen || DateTime.Now < peekUntil || !Always && (IsVisible || (DateTime.Now - lastWanted).TotalSeconds < 1);
-        TimeSpan pace = !Enabled ? Slow : busy ? Quick : When == "At the edge" && !filled ? Watchful : Slow;
+        bool busy = choices.IsOpen || DateTime.Now < peekUntil || !Always && (IsVisible || others.Any(o => o.IsVisible) || (DateTime.Now - lastWanted).TotalSeconds < 1);
+        TimeSpan pace = !Enabled ? Slow : busy ? Quick : When != "At the edge" ? Slow : !filled ? Watchful : others.Count > 0 ? Calm : Slow;
         if (timer.Interval != pace) timer.Interval = pace;
     }
 
     IntPtr taskbar;   // of Windows
     bool filled;   // a game or a film has the whole screen
+    readonly Filler filler;
 
     void Follow()
     {
-        if (!Enabled) return;
         IntPtr front = Native.GetForegroundWindow();
+        if (!Enabled) { filler.Now(front); return; }   // it remembers what it has seen, see HadFrame
         DateTime now = DateTime.Now;
         System.Drawing.Point mouse = System.Windows.Forms.Cursor.Position;
 
@@ -347,56 +482,97 @@ class BarWindow : Window
         WindowsTaskbar.Hide(true);
         // After Explorer has restarted, Windows no longer knows about the space that was kept.
         IntPtr tray = Native.FindWindow("Shell_TrayWnd", null);
-        if (tray != IntPtr.Zero && tray != taskbar) { if (taskbar != IntPtr.Zero) { space.Free(); if (line != null) line.Free(); Hold(); } taskbar = tray; }
+        if (tray != IntPtr.Zero && tray != taskbar) { if (taskbar != IntPtr.Zero) { space.Free(); if (line != null) line.Free(); foreach (SecondBar one in others) one.Free(); Hold(); } taskbar = tray; }
 
         space.Check();
         if (line != null) line.Check();
 
         bool start = IsStart(front) || home.AppMenu.IsVisible;
-        filled = FillsScreen(front);
+        filled = filler.Now(front);
+        Window under = this;   // the bar that something was chosen from
         if (choices.IsOpen)
         {
+            if (choices.PlacementTarget != null) under = GetWindow(choices.PlacementTarget) ?? this;
             // The bar never takes the keyboard, so Windows does not tell it about clicks elsewhere.
             bool over = choices.Child.IsMouseOver;
-            if (over || IsMouseOver) lastOver = now;
+            if (over || under.IsMouseOver) lastOver = now;
             if (!over && (Down(1) || Down(2)) || Down(0x1B) || (now - lastOver).TotalSeconds > 3) choices.IsOpen = false;
-            else lastWanted = now;
+            else if (under == this) lastWanted = now;
         }
-        if (start || Over(mouse) && (!filled || When == "With the app menu")) lastWanted = now;
-        if (When == "At the edge" && !filled && AtEdge(mouse)) lastWanted = now;
-        if (!start && front != handle && front != IntPtr.Zero && front != home.AppMenu.Handle) lastFront = front;
+        if (start || Over(this, handle, mouse) && (!filled || When == "With the app menu")) lastWanted = now;
+        if (When == "At the edge" && !filled && AtEdge(mouse, System.Windows.Forms.Screen.PrimaryScreen.Bounds, IsVisible, ((OnTop ? LineHigh : 0) + Thick + 24) * System.Windows.Forms.Screen.PrimaryScreen.Bounds.Height / SystemParameters.PrimaryScreenHeight, Reach(System.Windows.Forms.Screen.PrimaryScreen.Bounds))) lastWanted = now;
+        if (!start && front != handle && front != IntPtr.Zero && front != home.AppMenu.Handle && front != home.PanelHandle) lastFront = front;
         bool wanted = (now - lastWanted).TotalMilliseconds < (When == "At the edge" ? 400 : 250) || Always && !filled;
         if (line != null) line.Show(!filled || start, lastFront);
         if (wanted && !choices.IsOpen && (!IsVisible || (now - lastList).TotalSeconds > 0.9)) { lastList = now; Fill(); }
         if (wanted && !IsVisible) { Ui.Appear(this); Place(); }
         else if (!wanted && IsVisible) Hide();
+        foreach (SecondBar one in others) one.Follow(front, mouse, now, choices.IsOpen && under == one);
     }
 
     // By the place of the mouse: WPF does not notice when it leaves while the bar is hidden.
-    bool Over(System.Drawing.Point mouse)
+    public static bool Over(Window w, IntPtr handle, System.Drawing.Point mouse)
     {
         Native.RECT r;
-        return IsVisible && Native.GetWindowRect(handle, out r) && mouse.X >= r.left && mouse.X < r.right && mouse.Y >= r.top && mouse.Y < r.bottom;
+        return w.IsVisible && Native.GetWindowRect(handle, out r) && mouse.X >= r.left && mouse.X < r.right && mouse.Y >= r.top && mouse.Y < r.bottom;
     }
 
     // The mouse touches the edge where the bar waits, or is still near the bar. Not while something is being dragged.
-    bool AtEdge(System.Drawing.Point mouse)
+    public static bool AtEdge(System.Drawing.Point mouse, System.Drawing.Rectangle all, bool visible, double thick, int reach = 2)
     {
-        System.Drawing.Rectangle all = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
         if (!all.Contains(mouse)) return false;
-        int away = OnTop ? mouse.Y - all.Top : all.Bottom - 1 - mouse.Y;
-        return IsVisible ? away < (LineHigh + Thick + 24) * all.Height / SystemParameters.PrimaryScreenHeight : away < 2 && !Down(1) && !Down(2);
+        int away = Edge == 0 ? mouse.X - all.Left : Edge == 1 ? mouse.Y - all.Top : Edge == 2 ? all.Right - 1 - mouse.X : all.Bottom - 1 - mouse.Y;
+        return visible ? away < thick : away < reach && !Down(1) && !Down(2);
+    }
+    // The mouse stops at the end of the last screen. Where another one begins it does not, so there it is enough to come near.
+    public static int Reach(System.Drawing.Rectangle all)
+    {
+        var beyond = new System.Drawing.Point(Edge == 0 ? all.Left - 1 : Edge == 2 ? all.Right : all.Left + all.Width / 2, Edge == 1 ? all.Top - 1 : Edge == 3 ? all.Bottom : all.Top + all.Height / 2);
+        return System.Windows.Forms.Screen.AllScreens.Any(s => s.Bounds.Contains(beyond)) ? 10 : 2;
+    }
+
+    // Whether a game or a film has the main screen now, also when another screen is used meanwhile.
+    // And whether any window fills any screen, in front or not.
+    public bool Filled(IntPtr front) { return filler.Now(front) || Filling(System.Windows.Forms.Screen.AllScreens.Select(s => s.Bounds).ToArray()) != IntPtr.Zero; }
+    public static bool FillsAny(IntPtr h) { return System.Windows.Forms.Screen.AllScreens.Any(s => FillsScreen(h, s.Bounds)); }
+    // Only those that are in the taskbar too: programs that record the screen lay an invisible window over all of it.
+    static IntPtr Filling(System.Drawing.Rectangle[] screens)
+    {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr h, IntPtr d)
+        {
+            if (!IsIconic(h) && screens.Any(s => FillsScreen(h, s)) && InTaskbar(h)) found = h;
+            return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    // A maximised window that covers everything. With a frame it is an ordinary one. Without, it can be a browser that shows a film,
+    // or a program that draws its own frame. The latter ends where a bar or the taskbar keeps its space, and the film does not. Where
+    // no space is kept they cannot be told apart, and then it counts as ordinary: a bar that comes when it is called hurts no film.
+    // Except for one that had a frame while it was maximised, as a browser has before the film.
+    public static bool Whole(bool maximised, bool frame, bool kept) { return !maximised || !frame && kept; }
+    static readonly Dictionary<IntPtr, int> framed = new Dictionary<IntPtr, int>();   // since when, or 0 once that is sure
+    // `now`: it has one at this moment, `at`. For less than a second does not count: that is a program on its way to its own frame.
+    public static bool HadFrame(IntPtr h, bool now, int at)
+    {
+        int since;
+        bool known = framed.TryGetValue(h, out since);
+        if (!now) { if (known && since != 0) framed.Remove(h); return known && since == 0; }
+        if (!known && framed.Count > 500) framed.Clear();   // those of closed windows too
+        if (!known) framed[h] = at == 0 ? 1 : at; else if (since != 0 && at - since >= 1000) framed[h] = 0;
+        return true;
     }
 
     // True for a game or a film, but not for an ordinary window that is maximised, and not for parts of Windows itself.
-    bool FillsScreen(IntPtr h)
+    public static bool FillsScreen(IntPtr h, System.Drawing.Rectangle all)
     {
         Native.RECT r;
         int id;
         if (h == IntPtr.Zero || !Native.GetWindowRect(h, out r)) return false;
-        System.Drawing.Rectangle all = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+        bool most = IsZoomed(h), frame = (WindowsTaskbar.StyleOf(h, -16) & 0x40000) != 0, had = HadFrame(h, most && frame, Environment.TickCount);   // on whichever screen it is
         if (r.left > all.Left || r.top > all.Top || r.right < all.Right || r.bottom < all.Bottom) return false;
-        if (IsZoomed(h) && ((int)WindowsTaskbar.GetWindowLong(h, -16) & 0x40000) != 0) return false;
+        if (!Whole(most, frame, had || System.Windows.Forms.Screen.AllScreens.Any(s => s.Bounds == all && s.WorkingArea != all))) return false;
         GetWindowThreadProcessId(h, out id);
         return id != Process.GetCurrentProcess().Id && !Shell.Contains(ClassOf(h));
     }
@@ -405,39 +581,42 @@ class BarWindow : Window
     // Shows Windows' taskbar until the mouse leaves it.
     public void Peek()
     {
-        Hide(); lastWanted = DateTime.MinValue;
+        Hide(); foreach (SecondBar one in others) one.Hide();
+        lastWanted = DateTime.MinValue;
         peekUntil = DateTime.Now.AddSeconds(4);
         timer.Interval = Quick;
-        WindowsTaskbar.Hide(false);
+        WindowsTaskbar.Hide(false, true);
     }
 
     // ---- The volume, with the wheel ----
 
-    void Louder(int step)
+    public void Louder(int step, Border at = null)
     {
         try
         {
             float now = Math.Max(0, Math.Min(1, (float)Math.Round(Volume.Get() + step * 0.02, 2)));
             Volume.Set(now);
             if (step > 0 && Volume.Muted) Volume.Muted = false;
-            Note("Volume " + Math.Round(now * 100) + " %");
+            Note("Volume " + Math.Round(now * 100) + " %", at);
         }
-        catch (Exception) { Note("No speakers found"); }
+        catch (Exception) { Note("No speakers found", at); }
     }
 
-    void Note(string text)
+    // At this bar, or at the one on another screen.
+    void Note(string text, Border at = null)
     {
+        at = at ?? face;
         noteText.Text = text;
         note.Child.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        note.PlacementTarget = face;
-        note.HorizontalOffset = (face.ActualWidth * Large - note.Child.DesiredSize.Width) / 2;
+        note.PlacementTarget = at;
+        if (Upright) note.VerticalOffset = (at.ActualHeight * Large - note.Child.DesiredSize.Height) / 2; else note.HorizontalOffset = (at.ActualWidth * Large - note.Child.DesiredSize.Width) / 2;
         note.IsOpen = true;
         quiet.Stop(); quiet.Start();
     }
 
     // ---- Icons that grow under the mouse ----
 
-    void Grow(bool over)
+    public static void Grow(StackPanel windows, bool over)
     {
         if (!Look.On("barGrow")) return;
         bool still = Ui.Still || !SystemParameters.ClientAreaAnimation;
@@ -445,17 +624,19 @@ class BarWindow : Window
         {
             var icon = tile.Tag as FrameworkElement;
             if (icon == null) continue;
-            double away = over ? Math.Abs(Mouse.GetPosition(tile).X - tile.ActualWidth / 2) : 999, to = Size(away);
+            double away = over ? Math.Abs(Upright ? Mouse.GetPosition(tile).Y - tile.ActualHeight / 2 : Mouse.GetPosition(tile).X - tile.ActualWidth / 2) : 999, to = Size(away);
             var scale = icon.RenderTransform as ScaleTransform;
-            if (scale == null || scale.IsFrozen) { icon.RenderTransformOrigin = new Point(0.5, OnTop ? 0 : 1); icon.RenderTransform = scale = new ScaleTransform(1, 1); }
+            if (scale == null || scale.IsFrozen) { icon.RenderTransformOrigin = Foothold; icon.RenderTransform = scale = new ScaleTransform(1, 1); }
             foreach (DependencyProperty p in new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty })
                 if (still) scale.SetValue(p, to); else scale.BeginAnimation(p, new System.Windows.Media.Animation.DoubleAnimation(to, TimeSpan.FromMilliseconds(90)));
         }
     }
+    // What stays where it is while an icon grows: its side towards the edge.
+    static Point Foothold { get { return new[] { new Point(0, 0.5), new Point(0.5, 0), new Point(1, 0.5), new Point(0.5, 1) }[Edge]; } }
     // Largest right under the mouse, and as it was two icons away.
     public static double Size(double away) { return away >= 100 ? 1 : 1 + 0.6 * Math.Cos(away / 100 * Math.PI / 2); }
 
-    static string ClassOf(IntPtr h)
+    public static string ClassOf(IntPtr h)
     {
         var text = new StringBuilder(128);
         GetClassName(h, text, 128);
@@ -471,7 +652,7 @@ class BarWindow : Window
             int id;
             GetWindowThreadProcessId(h, out id);
             string name = "";
-            try { using (Process p = Process.GetProcessById(id)) name = p.ProcessName; } catch (ArgumentException) { }
+            try { using (Process p = Process.GetProcessById(id)) name = p.ProcessName; } catch (ArgumentException) { } catch (InvalidOperationException) { }   // it has just ended
             yes = ClassOf(h) == "Windows.UI.Core.CoreWindow" && (name == "StartMenuExperienceHost" || name == "SearchHost");
             if (startWindows.Count > 500) startWindows.Clear();
             startWindows[h] = yes;
@@ -479,13 +660,30 @@ class BarWindow : Window
         return yes && !Cloaked(h);
     }
 
-    static bool Cloaked(IntPtr h) { int c; return DwmGetWindowAttribute(h, 14, out c, 4) == 0 && c != 0; }
+    public static bool Cloaked(IntPtr h) { int c; return DwmGetWindowAttribute(h, 14, out c, 4) == 0 && c != 0; }
 
     // ---- Open windows ----
 
+    // What the lifted widgets lie under: the lowest of Windows' taskbars and our own bar, line and menus. `desktops` are the
+    // windows with the widgets themselves. Windows can have normal windows among those that stay on top, so it ends at the first
+    // of them. When nothing was found by then, they go on top of everything.
+    public static IntPtr Roof(ICollection<IntPtr> desktops)
+    {
+        IntPtr lowest = new IntPtr(-1);
+        int own = System.Diagnostics.Process.GetCurrentProcess().Id;
+        EnumWindows(delegate(IntPtr h, IntPtr d)   // from the top down
+        {
+            if (!Native.IsWindowVisible(h) || desktops.Contains(h)) return true;
+            if ((WindowsTaskbar.StyleOf(h, -20) & 8) == 0) return Cloaked(h);
+            if (ProcessOf(h) == own || ClassOf(h).EndsWith("TrayWnd")) lowest = h;
+            return true;
+        }, IntPtr.Zero);
+        return lowest;
+    }
+
     static bool InTaskbar(IntPtr h)
     {
-        int style = (int)WindowsTaskbar.GetWindowLong(h, -20);
+        int style = WindowsTaskbar.StyleOf(h, -20);
         return Native.IsWindowVisible(h) && (style & 0x80) == 0 && !Cloaked(h) && (GetWindow(h, 4) == IntPtr.Zero || (style & 0x40000) != 0);
     }
 
@@ -503,7 +701,7 @@ class BarWindow : Window
             return true;
         }, IntPtr.Zero);
         if (best == IntPtr.Zero || !ShowWindowAsync(best, 9)) return false;
-        SetForegroundWindow(best);
+        Native.SetForegroundWindow(best);
         return true;
     }
 
@@ -523,15 +721,23 @@ class BarWindow : Window
     }
 
     // 3 = the same app id, 2 = the same program, 1 = started by it from a folder further in, as Steam, Discord and Epic Games do.
+    static readonly char[] Bad = Path.GetInvalidPathChars().Concat(new[] { '*', '?' }).ToArray();
     public static int Fits(string id, string program, string windowId, string windowProgram)
     {
         if (id != "" && id.Equals(windowId, StringComparison.OrdinalIgnoreCase)) return 3;
         // A web page shown as an app runs in the browser, but is another app than the browser.
         if (program == "" || windowProgram == "" || windowId.Contains("_crx_") || windowId.Contains("!") || id.Contains("_crx_") || program.EndsWith("_proxy.exe", StringComparison.OrdinalIgnoreCase)) return 0;
         if (program.Equals(windowProgram, StringComparison.OrdinalIgnoreCase)) return 2;
-        string folder = Path.GetDirectoryName(program) + "\\", inner = Path.GetDirectoryName(windowProgram) + "\\";
-        bool further = inner.Length > folder.Length && inner.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && inner.IndexOf("\\steamapps\\", StringComparison.OrdinalIgnoreCase) < 0;
-        return further && Path.GetFileName(windowProgram).StartsWith(Path.GetFileNameWithoutExtension(program), StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        // A shortcut can point at something that is no file path, with quotes or < in it. Looked at first: an error costs time on every look.
+        if (program.IndexOfAny(Bad) >= 0 || windowProgram.IndexOfAny(Bad) >= 0) return 0;
+        try
+        {
+            string folder = Path.GetDirectoryName(program) + "\\", inner = Path.GetDirectoryName(windowProgram) + "\\";
+            bool further = inner.Length > folder.Length && inner.StartsWith(folder, StringComparison.OrdinalIgnoreCase) && inner.IndexOf("\\steamapps\\", StringComparison.OrdinalIgnoreCase) < 0;
+            return further && Path.GetFileName(windowProgram).StartsWith(Path.GetFileNameWithoutExtension(program), StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        }
+        catch (ArgumentException) { return 0; }
+        catch (PathTooLongException) { return 0; }
     }
 
     [StructLayout(LayoutKind.Sequential)] struct Key { public Guid Set; public int Id; }
@@ -555,6 +761,17 @@ class BarWindow : Window
         }
         finally { Marshal.ReleaseComObject(all); }
     }
+    // What each Start menu shortcut points at. Reading them all from disk took a moment on every right-click
+    // of an app that is not kept on the bar, so they are read once, at start, away from the screen.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> targets = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    static string TargetOf(string path) { return targets.GetOrAdd(path, p => Text(p, LinkTarget)); }
+    public static void ReadTargets()
+    {
+        var t = new System.Threading.Thread(() => { try { foreach (string p in AppEntry.StartMenuApps().Select(a => a.Value).ToList()) TargetOf(p); } catch (Exception) { } }) { IsBackground = true, Priority = System.Threading.ThreadPriority.BelowNormal };
+        t.SetApartmentState(System.Threading.ApartmentState.STA);
+        t.Start();
+    }
+
     static string Text(string path, Key key)
     {
         IProperties all;
@@ -611,7 +828,7 @@ class BarWindow : Window
         return all;
     }
 
-    class Open_ { public IntPtr H; public string Title, Source, Id, Program; public int Order; }
+    public class Open_ { public IntPtr H; public string Title, Source, Id, Program; public int Order; }
     readonly Dictionary<IntPtr, Open_> known = new Dictionary<IntPtr, Open_>();
 
     List<Open_> OpenWindows(bool named)
@@ -642,19 +859,58 @@ class BarWindow : Window
 
     public void Fill()
     {
-        clock.Text = Look.Time(DateTime.Now); date.Text = Look.ShortDate(DateTime.Now);
-        if (Ui.Still) { Example(); return; }
+        Tell(clock, date);
+        if (Ui.Still) { Example(windows); return; }
         List<Kept> pins = Pins();
-        List<Open_> open = OpenWindows(pins.Count > 0);
-        bool group = Look.On("barGroup"), names = Look.On("barNames");
-        var tiles = Tiles(pins.Count, open.Count, (p, w) => Belongs(pins[p], open[w].Id, open[w].Program), w => open[w].Source, group);
-        // As many as there is room for beside the buttons.
-        int most = Math.Max(6, (int)((SystemParameters.PrimaryScreenWidth / Large - 470) / (names ? 130 : 50)));
-        if (tiles.Count > most) tiles = tiles.Take(most).ToList();
+        int count = Draw(windows, OpenWindows(pins.Count > 0), (Upright ? SystemParameters.PrimaryScreenHeight : SystemParameters.PrimaryScreenWidth) - 270 * Large, ref shown, ref shownTitles, pins);
+        if (island != null && island != face) island.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
 
-        string now = lastFront + "|" + string.Join("|", tiles.Select(t => t.Key + ":" + string.Join(",", t.Value.Select(w => open[w].H + open[w].Title + open[w].Source))));
-        if (now == shown) return;
-        shown = now;
+    // The time and the date. On an upright bar their parts stand under each other, as "08:57" is as wide as the whole bar.
+    public static void Tell(TextBlock clock, TextBlock date)
+    {
+        string time = Look.Time(DateTime.Now), day = Look.ShortDate(DateTime.Now);
+        clock.Text = Upright ? Stacked(time, true) : time; date.Text = Upright ? Stacked(day, false) : day;
+        clock.TextAlignment = date.TextAlignment = Upright ? TextAlignment.Center : TextAlignment.Right;
+    }
+    // Made smaller when it does not fit across an upright bar: a Chinese date has no spaces to break at.
+    public static FrameworkElement Narrow(FrameworkElement part) { return Upright ? new Viewbox { StretchDirection = StretchDirection.DownOnly, Child = part } : part; }
+    public static string Stacked(string text, bool time)
+    {
+        if (time) text = System.Text.RegularExpressions.Regex.Replace(text, @"(\d+)[:.](\d+)", "\n$1\n$2\n"); else text = text.Replace(' ', '\n').Replace('\u00a0', '\n');
+        return string.Join("\n", text.Split('\n').Select(p => p.Trim().TrimEnd('.', ',')).Where(p => p != ""));
+    }
+
+    public static int Room(double wide, double each) { return Math.Max(3, (int)((wide - 200) / each)); }
+    // As many as there is room for. Those that are only kept there go first, the last one before the others, and then open ones.
+    public static List<KeyValuePair<int, List<int>>> Fitting(List<KeyValuePair<int, List<int>>> tiles, int most)
+    {
+        for (int i = tiles.Count - 1; i >= 0 && tiles.Count > most; i--) if (tiles[i].Value.Count == 0) tiles.RemoveAt(i);
+        return tiles.Count > most ? tiles.Take(most).ToList() : tiles;
+    }
+
+    // The programs of one bar. `wide` is the screen without what else is on that bar. Gives back how many there are.
+    public int Draw(StackPanel windows, List<Open_> open, double wide, ref string shown, ref string shownTitles, List<Kept> keep = null)
+    {
+        if (open == null) { Example(windows); return 1; }
+        List<Kept> pins = keep ?? new List<Kept>();
+        bool group = Look.On("barGroup"), names = Look.On("barNames") && !Upright;   // a name does not fit across
+        var tiles = Tiles(pins.Count, open.Count, (p, w) => Belongs(pins[p], open[w].Id, open[w].Program), w => open[w].Source, group);
+        tiles = Fitting(tiles, Room(wide / Large, names ? 130 : 50));
+
+        // A title that changes all the time, as a player's or a browser's, only changes the name shown: building the icons
+        // again each second would take the pointer's place away from under it.
+        string now = lastFront + "|" + names + "|" + string.Join("|", tiles.Select(t => t.Key + ":" + string.Join(",", t.Value.Select(w => open[w].H + open[w].Source))));
+        Func<KeyValuePair<int, List<int>>, string> nameOf = t => t.Value.Count == 1 ? open[t.Value[0]].Title : t.Key >= 0 ? pins[t.Key].Label : open[t.Value[0]].Title + " and " + (t.Value.Count - 1) + " more";
+        string titles = string.Join("|", tiles.Select(nameOf));
+        if (now == shown && (!names || titles == shownTitles))
+        {
+            var built = windows.Children.OfType<Border>().ToList();
+            if (built.Count == tiles.Count && !names)
+                for (int i = 0; i < built.Count; i++) { var tip = built[i].ToolTip as ToolTip; if (tip != null) tip.Content = nameOf(tiles[i]); }
+            return tiles.Count;
+        }
+        shown = now; shownTitles = titles;
         windows.Children.Clear();
         foreach (var t in tiles)
         {
@@ -663,34 +919,37 @@ class BarWindow : Window
             ImageSource icon = pin != null ? PinIcon(pin) : IconOf(mine[0].Source);
             bool on = mine.Any(w => w.H == lastFront);
             string name = mine.Count == 1 ? mine[0].Title : pin != null ? pin.Label : mine[0].Title + " and " + (mine.Count - 1) + " more";
-            Border tile = AppTile(icon, name, names && mine.Count > 0 ? (pin != null ? pin.Label : mine[0].Title) : null, mine.Count, on, pins.Count > 0, delegate { Press(pin, mine); });
+            Border tile = null;
+            tile = AppTile(icon, name, names && mine.Count > 0 ? (pin != null ? pin.Label : mine[0].Title) : null, mine.Count, on, pins.Count > 0, delegate { if (pin != null && pin.Folder) ShowFolder(tile, pin); else Press(pin, mine); });
             tile.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Offer(tile, pin, mine); };
             tile.MouseDown += delegate(object s, MouseButtonEventArgs e) { if (e.ChangedButton == MouseButton.Middle && Look.On("barMiddle") && mine.Count > 0) CloseWindows(new List<IntPtr> { Top_(mine).H }, name); };
             windows.Children.Add(tile);
         }
+        return tiles.Count;
     }
 
     ImageSource PinIcon(Kept pin)
     {
+        if (pin.Folder) return IconOf(BarFolder.Away(pin.Path) ? home.Folder : pin.Path);   // one on another PC looks like any folder
         ImageSource ready = AppsWindow.Picture(AppEntry.IconFileOf(pin.Path));
         return ready ?? IconOf(string.IsNullOrEmpty(pin.Entry.IconFile) ? pin.Path : pin.Entry.IconFile);
     }
 
     // For test pictures: what is in the row of apps, and never what is open on this PC.
-    void Example()
+    void Example(StackPanel windows)
     {
         windows.Children.Clear();
         int i = 0;
         foreach (Item item in home.AppItems.Take(8))
         {
             bool open = i < 3;
-            windows.Children.Add(AppTile(item.Image, item.Label, open && Look.On("barNames") ? item.Label : null, open ? 1 : 0, i++ == 1, true, delegate { }));
+            windows.Children.Add(AppTile(item.Image, item.Label, open && Look.On("barNames") && !Upright ? item.Label : null, open ? 1 : 0, i++ == 1, true, delegate { }));
         }
         if (Look.On("barGrow") && windows.Children.Count > 3)
             for (i = 0; i < windows.Children.Count; i++)
             {
                 var icon = (FrameworkElement)((Border)windows.Children[i]).Tag;
-                icon.RenderTransformOrigin = new Point(0.5, OnTop ? 0 : 1); icon.RenderTransform = new ScaleTransform(Size(Math.Abs(i - 3) * 50), Size(Math.Abs(i - 3) * 50));
+                icon.RenderTransformOrigin = Foothold; icon.RenderTransform = new ScaleTransform(Size(Math.Abs(i - 3) * 50), Size(Math.Abs(i - 3) * 50));
             }
     }
 
@@ -707,12 +966,30 @@ class BarWindow : Window
             row.Children.Add(new TextBlock { Text = beside, FontSize = 14, MaxWidth = 130, Margin = new Thickness(9, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
             all.Children.Add(row);
         }
-        if (marks && open > 0 && Look.On("barDots"))
-            all.Children.Add(new Border { Width = on ? 16 : 5, Height = 3, CornerRadius = new CornerRadius(1.5), Background = on ? Ui.Accent : Ui.Fill(150), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = OnTop ? VerticalAlignment.Top : VerticalAlignment.Bottom });
+        string mark = marks && open > 0 && Look.On("barDots") ? Look.Text("barMark") : "";
+        if (mark == "Line" || mark == "Dot")
+        {
+            // At the side of the icon that is nearest to the edge.
+            bool line = mark == "Line";
+            double length = line ? double.NaN : on ? 16 : 5;
+            var sign_ = new Border { CornerRadius = new CornerRadius(1.5), Background = on ? Ui.Accent : Ui.Fill((byte)(line ? 90 : 150)) };
+            if (Upright)
+            {
+                sign_.Width = 3; sign_.Height = length; sign_.HorizontalAlignment = Edge == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                if (line) { sign_.MinHeight = 30; sign_.Margin = new Thickness(0, 5, 0, 5); } else sign_.VerticalAlignment = VerticalAlignment.Center;
+            }
+            else
+            {
+                sign_.Height = 3; sign_.Width = length; sign_.VerticalAlignment = OnTop ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+                if (line) { sign_.MinWidth = 30; sign_.Margin = new Thickness(5, 0, 5, 0); } else sign_.HorizontalAlignment = HorizontalAlignment.Center;
+            }
+            all.Children.Add(sign_);
+        }
         Border tile = Tile(all, name, beside == null ? 46 : double.NaN, run);
         tile.Tag = sign;
         if (beside != null) tile.Padding = new Thickness(8, 0, 12, 0);
-        if (on) { tile.Background = Ui.Fill(46); tile.BorderBrush = Ui.Fill(40); }
+        if (on) { tile.Background = Ui.Fill(46); tile.BorderBrush = mark == "Frame" ? Ui.Accent : Ui.Fill(40); }
+        else if (mark == "Frame") tile.Background = Ui.Fill(26);
         return tile;
     }
 
@@ -724,7 +1001,7 @@ class BarWindow : Window
         if (mine.Count == 0)
         {
             try { pin.Entry.Launch(); Sounds.Play("open"); home.AppMenu.Used(pin.Target); } catch (Exception e) { Note("Could not open " + pin.Label + ": " + e.Message); return; }
-            if (!Always) { lastWanted = DateTime.MinValue; Hide(); }
+            if (!Always) PutAway();
             return;
         }
         int at = mine.FindIndex(w => w.H == lastFront);
@@ -744,12 +1021,12 @@ class BarWindow : Window
         timer.Interval = Quick;
     }
 
-    void OfferBar()
+    public void OfferBar(Border face)
     {
         choices.IsOpen = false;
         options.Children.Clear();
         options.Children.Add(Choice("", "Change the bar", delegate { choices.IsOpen = false; home.Menu.Open("Bar"); }));
-        options.Children.Add(Choice("", "Task Manager", delegate { choices.IsOpen = false; Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); }));
+        options.Children.Add(Choice("", "Task Manager", delegate { choices.IsOpen = false; Ui.Start("taskmgr.exe"); }));
         options.Children.Add(Choice("", "Windows taskbar, for hidden icons", delegate { choices.IsOpen = false; Peek(); }));
         Show(face);
     }
@@ -768,8 +1045,8 @@ class BarWindow : Window
             string target = pin.Target;
             AppList list = KeptList;
             int at = list.Entries.FindIndex(e => e.Length > 1 && e[1] == target);
-            if (at > 0) options.Children.Add(Choice("", "Move to the left", delegate { Shift(target, -1); }));
-            if (at >= 0 && at < list.Entries.Count - 1) options.Children.Add(Choice("", "Move to the right", delegate { Shift(target, 1); }));
+            if (at > 0) options.Children.Add(Choice("", Upright ? "Move up" : "Move to the left", delegate { Shift(target, -1); }));
+            if (at >= 0 && at < list.Entries.Count - 1) options.Children.Add(Choice("", Upright ? "Move down" : "Move to the right", delegate { Shift(target, 1); }));
             options.Children.Add(Choice("", "Take off the bar", delegate { choices.IsOpen = false; AppList l = KeptList; l.Entries.RemoveAll(e => e.Length > 1 && e[1] == target); l.Save(); }));
         }
         else
@@ -790,6 +1067,43 @@ class BarWindow : Window
         Show(tile);
     }
 
+    // What is newest in a folder that is kept here. Read in the background, as the disk may be asleep or on another PC.
+    async void ShowFolder(Border tile, Kept pin)
+    {
+        if (choices.PlacementTarget == tile && (DateTime.Now - shut).TotalMilliseconds < 400) return;   // this press has just closed it
+        choices.IsOpen = false;
+        ((ToolTip)tile.ToolTip).IsOpen = false;
+        Action<string, bool> open = delegate(string path, bool folder)
+        {
+            choices.IsOpen = false;
+            try { if (folder) Ui.OpenFolder(path); else Ui.Start(path); Sounds.Play("open"); } catch (Exception e) { Note("Could not open " + Path.GetFileName(path.TrimEnd('\\')) + ": " + e.Message); return; }
+            if (!Always) PutAway();
+        };
+        options.Children.Clear();
+        options.Children.Add(Words(pin.Label, 0.65));
+        UIElement wait = Words("Looking", 0.65);
+        options.Children.Add(wait);
+        options.Children.Add(Choice("\uE838", "Open the folder", delegate { open(pin.Path, true); }));
+        Show(tile);
+        List<BarFolder.Found> all = null;
+        string fault = null;
+        try { all = await System.Threading.Tasks.Task.Run(() => BarFolder.Newest(pin.Path, BarFolder.Most)); } catch (Exception e) { fault = e.Message; }
+        int at = options.Children.IndexOf(wait);
+        if (at < 0) return;   // something else is shown there by now
+        options.Children.RemoveAt(at);
+        if (fault != null || all.Count == 0) { options.Children.Insert(at, Words(fault ?? "Nothing here", 0.65)); return; }
+        foreach (BarFolder.Found one in all) { string path = one.Path; options.Children.Insert(at++, Choice(one.Glyph, Short(one.Name), delegate { open(path, false); })); }
+    }
+    static string Short(string name) { return name.Length > 40 ? name.Substring(0, 40) + "\u2026" : name; }
+
+    public void KeepFolder(string folder)
+    {
+        AppList list = KeptList;
+        string[] entry = BarFolder.Entry(folder);
+        if (list.Entries.Any(e => e.Length > 1 && e[1].Equals(entry[1], StringComparison.OrdinalIgnoreCase))) return;
+        list.Entries.Add(entry); list.Save();
+    }
+
     void Shift(string target, int step)
     {
         choices.IsOpen = false;
@@ -807,17 +1121,25 @@ class BarWindow : Window
         string own = IdOf(w.H, id), program = ProgramOf(id);
         var best = AppEntry.StartMenuApps().Select(a => new { a.Key, Score = Fits(a.Value.StartsWith(Folder_, StringComparison.OrdinalIgnoreCase) ? a.Value.Substring(Folder_.Length) : "", "", own, "") }).FirstOrDefault(a => a.Score == 3);
         if (best == null)
-            best = AppEntry.StartMenuApps().Select(a => new { a.Key, Score = Fits("", Text(a.Value, LinkTarget), own, program) }).Where(a => a.Score > 0).OrderByDescending(a => a.Score).FirstOrDefault();
+            best = AppEntry.StartMenuApps().Select(a => new { a.Key, Score = Fits("", TargetOf(a.Value), own, program) }).Where(a => a.Score > 0).OrderByDescending(a => a.Score).FirstOrDefault();
         if (best != null) return new[] { FirstRun.Label(best.Key), "app:" + best.Key };
         if (program == "" || program.Contains("|") || own.Contains("!")) return null;
         return new[] { Path.GetFileNameWithoutExtension(program), program, program };
     }
 
+    // ---- For the widget with the open programs ----
+
+    public class Running { public IntPtr Window; public string Title; public ImageSource Icon; }
+    public List<Running> Programs() { return OpenWindows(false).Select(w => new Running { Window = w.H, Title = w.Title, Icon = IconOf(w.Source) }).ToList(); }
+    public void Bring(IntPtr window) { Activate(window); }
+    // False for a program with administrator rights, which takes no orders from others.
+    public static bool AskToClose(IntPtr window) { return PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero) || Marshal.GetLastWin32Error() != 5; }
+
     // Asks like the X in the corner does, so a program can still ask about saving.
     void CloseWindows(List<IntPtr> all, string name)
     {
         bool refused = false;
-        foreach (IntPtr h in all) if (!PostMessage(h, 0x10, IntPtr.Zero, IntPtr.Zero) && Marshal.GetLastWin32Error() == 5) refused = true;
+        foreach (IntPtr h in all) refused |= !AskToClose(h);
         if (refused) Refuse(name); else choices.IsOpen = false;
         lastList = DateTime.MinValue;
     }
@@ -850,7 +1172,7 @@ class BarWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal };
         row.Children.Add(new TextBlock { Text = glyph, FontFamily = Ui.Icons, FontSize = 14, Width = 26, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(new TextBlock { Text = name, FontSize = 15, VerticalAlignment = VerticalAlignment.Center });
-        var line = new Border { Height = 38, Padding = new Thickness(12, 0, 18, 0), CornerRadius = new CornerRadius(11), Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = row };
+        var line = new PressBox { Height = 38, Padding = new Thickness(12, 0, 18, 0), CornerRadius = new CornerRadius(11), Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = row };
         System.Windows.Automation.AutomationProperties.SetName(line, name);
         line.MouseEnter += delegate { line.Background = Ui.Fill(34); };
         line.MouseLeave += delegate { line.Background = Ui.Fill(1); };
@@ -860,7 +1182,7 @@ class BarWindow : Window
 
     // The program behind a window. A store app sits in a frame that belongs to another process.
     public static string ProgramBehind(IntPtr h) { return h == IntPtr.Zero ? "" : ProgramOf(ProcessOf(h)); }
-    static int ProcessOf(IntPtr h)
+    public static int ProcessOf(IntPtr h)
     {
         int id;
         GetWindowThreadProcessId(h, out id);
@@ -878,11 +1200,11 @@ class BarWindow : Window
     void Activate(IntPtr h)
     {
         if (IsIconic(h)) ShowWindowAsync(h, 9);
-        SetForegroundWindow(h);
-        if (Always) return;
-        lastWanted = DateTime.MinValue;
-        Hide();
+        Native.SetForegroundWindow(h);
+        if (!Always) PutAway();
     }
+    // After something was chosen, on whichever screen.
+    void PutAway() { lastWanted = DateTime.MinValue; Hide(); foreach (SecondBar one in others) one.Away(); }
 
     // Store apps are found by their app id, all others by their program file.
     static string IconSource(IntPtr h, int id)
@@ -893,7 +1215,7 @@ class BarWindow : Window
     }
 
     static string StoreId(int id) { return Ask(id, delegate(IntPtr p, StringBuilder text, ref int size) { return GetApplicationUserModelId(p, ref size, text) == 0; }); }
-    static string ProgramOf(int id) { return Ask(id, delegate(IntPtr p, StringBuilder text, ref int size) { return QueryFullProcessImageName(p, 0, text, ref size); }); }
+    public static string ProgramOf(int id) { return Ask(id, delegate(IntPtr p, StringBuilder text, ref int size) { return QueryFullProcessImageName(p, 0, text, ref size); }); }
 
     delegate bool Question(IntPtr process, StringBuilder text, ref int size);
     static string Ask(int id, Question question)
@@ -945,39 +1267,48 @@ class BarWindow : Window
 
     public static void Keys(byte key)
     {
-        keybd_event(0x5B, 0, 1, IntPtr.Zero); keybd_event(key, 0, 0, IntPtr.Zero);
-        keybd_event(key, 0, 2, IntPtr.Zero); keybd_event(0x5B, 0, 3, IntPtr.Zero);
+        Native.keybd_event(0x5B, 0, 1, IntPtr.Zero); Native.keybd_event(key, 0, 0, IntPtr.Zero);
+        Native.keybd_event(key, 0, 2, IntPtr.Zero); Native.keybd_event(0x5B, 0, 3, IntPtr.Zero);
     }
 
-    static UIElement Line() { return new Border { Width = 1, Height = 26, Background = Ui.Fill(40), Margin = new Thickness(8, 0, 8, 0) }; }
+    static UIElement Line() { return new Border { Width = Upright ? 26 : 1, Height = Upright ? 1 : 26, Background = Ui.Fill(40), Margin = Upright ? new Thickness(0, 8, 0, 8) : new Thickness(8, 0, 8, 0) }; }
+
+    // A button that opens one of the small windows, which then stands at that button.
+    Border Opens(string panel, Func<Action, Border> make) { Border b = null; return b = make(delegate { home.OpenPanel(panel, b); }); }
 
     static Border Glyph(string glyph, string name, Action run)
     {
         return Tile(new TextBlock { Text = glyph, FontFamily = Ui.Icons, FontSize = 18, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }, name, 46, run);
     }
 
-    public static ToolTip Tip(string name, bool below)
+    public static ToolTip Tip(string name, System.Windows.Controls.Primitives.PlacementMode where)
     {
         return new ToolTip
         {
             Content = name, Foreground = Ui.Fore, Background = Ui.Panel, BorderBrush = Ui.Fill(60),
-            Padding = new Thickness(10, 6, 10, 6), FontSize = 14, MaxWidth = 500, Placement = below ? System.Windows.Controls.Primitives.PlacementMode.Bottom : System.Windows.Controls.Primitives.PlacementMode.Top
+            Padding = new Thickness(10, 6, 10, 6), FontSize = 14, MaxWidth = 500, Placement = where
         };
     }
 
     static Border Tile(UIElement face, string name, double width, Action run)
     {
-        var tile = new Border
+        var tile = new PressBox
         {
             Width = width, Height = 44, Margin = new Thickness(2, 0, 2, 0), Padding = new Thickness(double.IsNaN(width) ? 12 : 0, 0, double.IsNaN(width) ? 12 : 0, 0),
             CornerRadius = new CornerRadius(14), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = face
         };
-        tile.ToolTip = Tip(name, OnTop);
+        if (Upright)
+        {
+            bool tall = double.IsNaN(width);   // as high as what is in it
+            tile.Width = 44; tile.Height = tall ? double.NaN : 44; tile.Margin = new Thickness(0, 2, 0, 2); tile.Padding = new Thickness(0, tall ? 8 : 0, 0, tall ? 8 : 0);
+        }
+        tile.ToolTip = Tip(name, Inward);
         System.Windows.Automation.AutomationProperties.SetName(tile, name);
         Brush rest = null;
         tile.MouseEnter += delegate { rest = tile.Background; tile.Background = Ui.Fill(64); };
         tile.MouseLeave += delegate { if (rest != null) tile.Background = rest; };
         tile.MouseLeftButtonUp += delegate { run(); };
+        Ui.Press(tile);
         return tile;
     }
 }

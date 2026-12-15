@@ -43,7 +43,7 @@ static class Shops
 
     static Item Make(string name, string folder, string icon, string open, string arguments)
     {
-        var item = new Item { Label = Regex.Replace(name, "[™®©]", "").Trim(), Folder = string.IsNullOrEmpty(folder) ? null : folder.TrimEnd('\\') + @"\" };
+        var item = new Item { Label = Regex.Replace(name, "[™®©]", "").Trim(), Folder = string.IsNullOrEmpty(folder) ? null : folder.Replace('/', '\\').TrimEnd('\\') + @"\" };
         if (!string.IsNullOrEmpty(icon) && File.Exists(icon)) item.Program = icon;
         item.Run = delegate
         {
@@ -69,7 +69,7 @@ static class Shops
     static void Picture(Item game)
     {
         Pictures.Find(game, game.Program);
-        if (game.Image != null || game.Program == null) return;
+        if (game.CoverFile != null || game.Image != null || game.Program == null) return;
         var entry = new AppEntry { IconFile = game.Program };
         try { entry.LoadIcon(); } catch (Exception) { }   // the tile then shows the name
         game.Image = entry.Icon; game.Tint = entry.Tint;

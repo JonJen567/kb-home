@@ -14,7 +14,7 @@ using Map = System.Collections.Generic.Dictionary<string, object>;
 // the maker has, so a version from anyone else is refused, wherever it comes from.
 public class Updates
 {
-    public const string Version = "1.4.2";
+    public const string Version = "1.4.8";
     const int Largest = 30000000;
     public class Offer { public string Version, Notes, Sha256; public int Size; }
 
@@ -68,17 +68,18 @@ public class Updates
         using (var sha = new SHA256Cng()) return zip.Length == offer.Size && string.Concat(sha.ComputeHash(zip).Select(b => b.ToString("x2"))) == offer.Sha256;
     }
 
-    static Task<byte[]> Download(string address)
+    static Task<byte[]> Download(string address, double seconds)
     {
         ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
         var web = new WebClient();
         web.Headers[HttpRequestHeader.UserAgent] = "KB.Home";
-        return web.DownloadDataTaskAsync(address);
+        web.DownloadProgressChanged += delegate(object s, DownloadProgressChangedEventArgs e) { if (e.BytesReceived > Largest) web.CancelAsync(); };   // no update is that large
+        return Web.Within(web, web.DownloadDataTaskAsync(address), seconds);
     }
 
     public async Task Look()
     {
-        Offer offer = Read(await Download(place + "update.json"), Inside("update-key.public"));
+        Offer offer = Read(await Download(place + "update.json", 30), Inside("update-key.public"));
         New = Newer(offer.Version, Version) ? offer : null;
     }
 
@@ -101,7 +102,7 @@ public class Updates
         {
             await Look();   // a newer one may have come since
             if (New == null) throw new Exception("This is the newest version");
-            byte[] zip = await Download(place + "KB.Home.zip");
+            byte[] zip = await Download(place + "KB.Home.zip", 900);
             if (!Whole(zip, New)) throw new Exception("The download is damaged. Try again in a few minutes");
             string work = Path.Combine(folder, "update"), system = Environment.SystemDirectory;
             if (Directory.Exists(work)) Directory.Delete(work, true);

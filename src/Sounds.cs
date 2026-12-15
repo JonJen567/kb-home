@@ -5,12 +5,13 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-// Short sounds for moving and choosing. Most are calculated here. Drops and Clicks come from Interface Sounds by Kenney
-// (www.kenney.nl, CC0); the files are in the sounds folder and lie inside the program.
+// Short sounds for moving and choosing. The first ones are calculated here. The others are recordings by Kenney (www.kenney.nl, CC0): Drops,
+// Clicks and Round from Interface Sounds, Switches from UI Audio, Tones from Digital Audio and Knocks from Impact Sounds. The files
+// are in the sounds folder and lie inside the program.
 static class Sounds
 {
     public const int Rate = 48000;
-    public static readonly string[] Sets = { "Off", "Soft", "Wood", "Glass", "Deep", "Arcade", "Drops", "Clicks" };
+    public static readonly string[] Sets = { "Off", "Soft", "Wood", "Glass", "Deep", "Arcade", "Drops", "Clicks", "Round", "Switches", "Tones", "Knocks" };
     public static readonly string[] Volumes = { "Quiet", "Normal", "Loud" };
     public static readonly string[] Names = { "move", "up", "down", "open", "back", "bell" };
 

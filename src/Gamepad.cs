@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
-struct PadInput { public int X, Y; public bool Confirm, Back, Play, Wallpaper, Previous, Next, Menu; }
+struct PadInput { public int X, Y; public bool Held /* X and Y come again, as the button is still down */, Confirm, Back, Play, Wallpaper, Previous, Next, Menu; }
 
 // PlayStation controllers through Raw Input, and Xbox controllers (and all that pretend to be one) through XInput.
 // The older joystick calls (winmm) are not used, because they may not survive unplugging.
@@ -225,7 +225,7 @@ class Gamepad
         bool changed = x != lastX || y != lastY;
         if ((x != 0 || y != 0) && (changed || DateTime.Now >= repeatAt))
         {
-            result.X = x; result.Y = y;
+            result.X = x; result.Y = y; result.Held = !changed;
             repeatAt = DateTime.Now.AddMilliseconds(changed ? 400 : 140);
         }
         int pressed = held & ~lastHeld;

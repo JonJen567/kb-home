@@ -1,5 +1,6 @@
 # Installs KB.Home for the person signed in. Settings from before are kept. No administrator rights are needed.
 # With -Update and a version, KB.Home runs this itself to replace its files, and gets the old ones back if that goes wrong.
+# The wizard (setup.iss) runs it with -Quiet: its answers come as parameters, and an error goes to -ErrorFile.
 # The other parameters are for testing: other folders, no question, and nothing started or changed in Windows.
 param(
     [string]$Target = (Join-Path $env:LOCALAPPDATA 'KB.Home'),
@@ -7,10 +8,16 @@ param(
     [string]$Programs = [Environment]::GetFolderPath('Programs'),
     [ValidateSet('ask', 'yes', 'no')][string]$Wallpaper = 'ask',
     [string]$Update,
+    [switch]$NoStartup,
+    [switch]$Quiet,
+    [string]$ErrorFile = '',
     [switch]$FilesOnly
 )
 $ErrorActionPreference = 'Stop'
-trap { Write-Host "`nInstallation stopped: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+trap {
+    if ($ErrorFile) { Set-Content $ErrorFile $_.Exception.Message -Encoding ASCII }
+    Write-Host "`nInstallation stopped: $($_.Exception.Message)" -ForegroundColor Red; exit 1
+}
 $exe = Join-Path $Target 'KB.Home.exe'
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\KB.Home'
 $files = @(Get-ChildItem $PSScriptRoot -Recurse -File | ForEach-Object { $_.FullName.Substring($PSScriptRoot.Length + 1) })
@@ -80,7 +87,8 @@ Copy-App
 foreach ($file in $files) { Unblock-File "$Target\$file" }   # Windows marks files from the internet, and would ask about each program
 Set-About
 $shell = New-Object -ComObject WScript.Shell
-foreach ($place in $Programs, $Startup) {
+if ($NoStartup) { Remove-Item "$Startup\KB.Home.lnk" -ErrorAction SilentlyContinue }
+foreach ($place in @($Programs) + @($Startup | Where-Object { -not $NoStartup })) {
     $link = $shell.CreateShortcut("$place\KB.Home.lnk")
     $link.TargetPath = $exe; $link.WorkingDirectory = $Target; $link.Description = 'KB.Home'
     $link.Save()
@@ -92,6 +100,7 @@ if ($first) {
     $apply = Start-Process $exe $(if ($Wallpaper -eq 'yes') { '--apply' } else { '--apply keep' }) -Wait -PassThru   # keeps a copy of the old wallpaper first
     if ($apply.ExitCode -ne 0) { throw "The home screen could not be set up. See $Target\error.log" }
 }
+if ($Quiet) { return }   # the wizard offers to open it
 Start-Process $exe
 Write-Host "`nDone. KB.Home starts by itself with Windows. Ctrl+Alt+M opens its control menu." -ForegroundColor Green
 Write-Host 'Remove it under Settings > Apps.'

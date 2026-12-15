@@ -28,17 +28,19 @@ static class Look
     static Map own = new Map();
     public static event Action Changed = delegate { };
 
-    static readonly Map Standard = new Map
+    public static readonly Map Standard = new Map
     {
         { "theme", "Midnight" }, { "accent", "Automatic" }, { "cards", "Glass" }, { "corners", "Round" }, { "size", "Normal" }, { "clockStyle", "As in Windows" }, { "degrees", "As in Windows" }, { "tint", "Light" },
-        { "greeting", true }, { "middle", "Games" }, { "place", "Bottom" }, { "align", "Left" }, { "tiles", "Medium" }, { "names", true }, { "buttons", true }, { "music", true }, { "clock", "Corner" },
-        { "sounds", "Off" }, { "volume", "Quiet" }, { "tabs", true }, { "strip", "Standard" }, { "screens", "Console" }, { "widgetsPage", "" }, { "night", "Off" }, { "nightFrom", "20" }, { "together", false },
+        { "greeting", true }, { "middle", "Games" }, { "place", "Bottom" }, { "align", "Left" }, { "tiles", "Medium" }, { "names", true }, { "allNames", true }, { "buttons", true }, { "music", true }, { "clock", "Corner" },
+        { "sounds", "Off" }, { "volume", "Quiet" }, { "tabs", true }, { "strip", "Standard" }, { "screens", "Console" }, { "widgetsPage", "" }, { "night", "Off" }, { "nightFrom", "20" }, { "together", false }, { "sleepLights", false },
         { "font", Fonts.Usual }, { "clockFont", Fonts.Same }, { "clockSize", "Normal" }, { "bold", false }, { "layoutFonts", true }, { "row", true },
         // The bar, and the line at the top that goes with it
-        { "barShow", "With the app menu" }, { "barPlace", "Bottom" }, { "barShape", "Floating" }, { "barSide", "Centre" }, { "barSize", "Normal" }, { "barFill", "Solid" }, { "barGroup", false }, { "barNames", false }, { "barDots", true }, { "barGrow", false },
-        { "barScroll", true }, { "barMiddle", true }, { "barHome", true }, { "barApps", true }, { "barMenu", true }, { "barQuick", true }, { "barTray", true }, { "barClock", true }, { "barDate", true }, { "topLine", false },
+        { "barShow", "With the app menu" }, { "barPlace", "Bottom" }, { "barShape", "Floating" }, { "barSide", "Centre" }, { "barSize", "Normal" }, { "barFill", "Solid" }, { "barGroup", false }, { "barNames", false }, { "barDots", true }, { "barMark", "Dot" }, { "barGrow", false },
+        { "barScroll", true }, { "barMiddle", true }, { "barHome", true }, { "barApps", true }, { "barMenu", true }, { "barQuick", true }, { "barTray", true }, { "barClock", true }, { "barDate", true }, { "barPanels", "KB.Home" }, { "barOthers", false }, { "topLine", false },
         // The app menu
-        { "menuSize", "Normal" }, { "menuPlace", "Centre" }, { "menuView", "Tiles" }, { "menuIcons", "Normal" }, { "menuRecent", false }, { "menuHome", true }, { "menuFolders", true }, { "menuAll", true }, { "menuWeb", "Google" }
+        { "menuSize", "Normal" }, { "menuPlace", "Centre" }, { "menuView", "Tiles" }, { "menuIcons", "Normal" }, { "menuRecent", false }, { "menuHome", true }, { "menuFolders", true }, { "menuAll", true }, { "menuWeb", "Google" },
+        // The lights of KB.Setup
+        { "timerLights", false }
     };
 
     static Theme Make(string name, string top, string bottom, bool light, string high, string low, string own = null)
@@ -64,12 +66,18 @@ static class Look
         Make("Arctic", "#2d3a4e", "#1b2230", false, "#b03f5b7c", "#c8141b28", "#8fd0ea"),
         Make("Coffee", "#3a2a20", "#19110c", false, "#b06b4a34", "#c8170e08", "#e6b98a"),
         Make("Onyx", "#26282d", "#111215", false, "#b0303a4c", "#c80c0f16", "#5c9dff"),
+        Make("Lagoon", "#0d3b40", "#071c22", false, "#b00b5a5e", "#c8041a20", "#ff9a7b"),
+        Make("Dusk", "#2f3557", "#2b1a2e", false, "#b04a4f80", "#c82a1526", "#ffc2b0"),
+        Make("Storm", "#2b333b", "#14191e", false, "#b03b4750", "#c810151a", "#ffdf57"),
+        Make("Venom", "#241338", "#0c0716", false, "#b03a1a5e", "#c80a0514", "#b4ff45"),
         Make("Pearl", "#f6f8fb", "#e6eaf1", true, "#b0506a8c", "#c81d2a40", "#2f74e0"),
         Make("Frost", "#fafafc", "#eceef3", true, "#b04a5f80", "#c81a2335"),
         Make("Sand", "#faf4ea", "#efe5d6", true, "#b06b563a", "#c8271d12"),
         Make("Sakura", "#fff2f6", "#fadfe8", true, "#b09a4a68", "#c83a1526", "#b82c62"),
         Make("Mint", "#f0fbf5", "#daf0e5", true, "#b03d7560", "#c812291f", "#0f7a52"),
-        Make("Lavender", "#f7f3ff", "#e6dcfa", true, "#b06a55a0", "#c8221838", "#6a45c9")
+        Make("Lavender", "#f7f3ff", "#e6dcfa", true, "#b06a55a0", "#c8221838", "#6a45c9"),
+        Make("Peach", "#fff6f0", "#fde3d5", true, "#b0925a43", "#c8331a10", "#b0401a"),
+        Make("Paper", "#fbfaf7", "#ecebe5", true, "#b055524a", "#c81f1e1a", "#a31f2d")
     };
     public static readonly string[] Accents = { "Automatic", "Room lights", "White", "Orange", "Yellow", "Green", "Cyan", "Blue", "Purple", "Pink", "Red" };
     static readonly string[] accentColors = { null, null, "#ffffff", "#ff9f0a", "#ffd60a", "#30d158", "#64d2ff", "#4098ff", "#bf7bff", "#ff5c8a", "#ff5a50" };
@@ -94,6 +102,12 @@ static class Look
         { "Focus", Parts("Focus", true, "Widgets", "Middle", "Left", "Small", false, false, true, "Corner", "Focus") },
         { "Lounge", Parts("Lounge", false, "Widgets", "Bottom", "Centre", "Medium", true, false, false, "Corner", "Lounge") },
         { "Mirrored", Parts("Mirrored", true, "Games", "Bottom", "Right", "Medium", true, true, true, "Corner") },
+        { "Corners", Parts("Corners", false, HomeWindow.Anywhere, "Bottom", "Centre", "Small", false, false, false, "Hidden", "Corners") },
+        { "Column", Parts("Column", false, HomeWindow.Anywhere, "Bottom", "Left", "Small", true, false, false, "Corner", "Column") },
+        { "Magazine", Parts("Magazine", false, HomeWindow.Anywhere, "Bottom", "Left", "Small", false, false, false, "Hidden", "Magazine") },
+        { "Morning", Parts("Morning", true, HomeWindow.Anywhere, "Bottom", "Left", "Small", false, false, false, "Corner", "Morning") },
+        { "Arcade", Parts("Arcade", false, "Games", "Middle", "Centre", "Large", false, true, false, "Corner") },
+        { "Vinyl", Parts("Vinyl", false, "Widgets", "Middle", "Centre", "Medium", false, false, false, "Corner", "Vinyl") },
         { "Zen", Parts("Zen", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Hidden", "Standard", false) },
         { "Clean", Parts("Clean", false, "Nothing", "Bottom", "Centre", "Small", false, false, false, "Hidden", "Standard", false, false) }
     };
@@ -102,7 +116,9 @@ static class Look
     {
         { "Dashboard", new[] { "Space Grotesk", Fonts.Same } }, { "Gallery", new[] { "Outfit", Fonts.Same } }, { "Launcher", new[] { Fonts.Usual, "Sora" } }, { "Minimal", new[] { Fonts.Usual, "Outfit" } },
         { "Cinema", new[] { "Bahnschrift", Fonts.Same } }, { "Couch", new[] { "Lexend", Fonts.Same } }, { "Dock", new[] { Fonts.Usual, "Space Grotesk" } }, { "Cockpit", new[] { "Oxanium", Fonts.Same } },
-        { "Focus", new[] { "Lexend", Fonts.Same } }, { "Lounge", new[] { Fonts.Usual, "Georgia" } }, { "Zen", new[] { "Outfit", Fonts.Same } }
+        { "Focus", new[] { "Lexend", Fonts.Same } }, { "Lounge", new[] { Fonts.Usual, "Georgia" } }, { "Zen", new[] { "Outfit", Fonts.Same } },
+        { "Corners", new[] { "Outfit", Fonts.Same } }, { "Column", new[] { "Lexend", Fonts.Same } }, { "Magazine", new[] { Fonts.Usual, "Georgia" } }, { "Morning", new[] { Fonts.Usual, "Outfit" } },
+        { "Arcade", new[] { "Oxanium", Fonts.Same } }, { "Vinyl", new[] { "Space Grotesk", Fonts.Same } }
     };
     public static string[] FontsOf(string layout) { string[] f; return fonts.TryGetValue(layout, out f) ? f : new[] { Fonts.Usual, Fonts.Same }; }
     // Everything that choosing a layout changes. Someone who chose a font keeps it.
@@ -113,35 +129,84 @@ static class Look
         return all;
     }
 
+    // ---- Ready-made bars and app menus: each a set of the choices under it in the menu. When the bar shows, what scrolling
+    // and a middle click do and where the web is searched are habits and not looks, so they stay as they are. ----
+
+    static readonly string[] habits = { "barShow", "barScroll", "barMiddle", "barPanels", "barOthers", "menuWeb" };
+    static Map Part(string start, Map own)
+    {
+        var all = Standard.Where(p => p.Key.StartsWith(start) && !habits.Contains(p.Key) || start == "bar" && p.Key == "topLine").ToDictionary(p => p.Key, p => p.Value);
+        foreach (var p in own) all[p.Key] = p.Value;
+        return all;
+    }
+    public static readonly Dictionary<string, Map> Bars = new Dictionary<string, Map>
+    {
+        { "Standard", Part("bar", new Map()) },
+        { "Dock", Part("bar", new Map { { "barFill", "Glass" }, { "barGroup", true }, { "barGrow", true }, { "barMenu", false }, { "barQuick", false }, { "barTray", false }, { "barClock", false }, { "barDate", false }, { "topLine", true } }) },
+        { "Islands", Part("bar", new Map { { "barShape", "Islands" }, { "barFill", "Glass" }, { "barGroup", true }, { "barMark", "Frame" } }) },
+        { "Taskbar", Part("bar", new Map { { "barShape", "Full width" }, { "barFill", "Glass" }, { "barGroup", true }, { "barMark", "Line" } }) },
+        { "Classic", Part("bar", new Map { { "barShape", "Full width" }, { "barSide", "Left" }, { "barNames", true }, { "barMark", "Line" } }) },
+        { "Top bar", Part("bar", new Map { { "barPlace", "Top" }, { "barShape", "Full width" }, { "barSize", "Small" }, { "barFill", "Glass" }, { "barGroup", true }, { "barDate", false } }) },
+        { "Corner", Part("bar", new Map { { "barSide", "Left" }, { "barSize", "Small" }, { "barFill", "Tinted" }, { "barGroup", true }, { "barHome", false }, { "barQuick", false }, { "barTray", false }, { "barDate", false } }) },
+        { "Bare", Part("bar", new Map { { "barFill", "Clear" }, { "barGroup", true }, { "barGrow", true }, { "barHome", false }, { "barMenu", false }, { "barQuick", false }, { "barTray", false }, { "barClock", false }, { "barDate", false } }) },
+        { "Side bar", Part("bar", new Map { { "barPlace", "Left" }, { "barShape", "Full width" }, { "barFill", "Glass" }, { "barGroup", true }, { "barMark", "Line" } }) },
+        { "Rail", Part("bar", new Map { { "barPlace", "Left" }, { "barShape", "Full width" }, { "barSide", "Left" }, { "barSize", "Small" }, { "barGroup", true }, { "barTray", false }, { "barDate", false } }) },
+        { "Side dock", Part("bar", new Map { { "barPlace", "Right" }, { "barFill", "Glass" }, { "barGroup", true }, { "barGrow", true }, { "barMenu", false }, { "barQuick", false }, { "barTray", false }, { "barClock", false }, { "barDate", false } }) },
+        { "Side islands", Part("bar", new Map { { "barPlace", "Left" }, { "barShape", "Islands" }, { "barFill", "Glass" }, { "barGroup", true }, { "barMark", "Frame" }, { "barDate", false } }) }
+    };
+    public static readonly Dictionary<string, Map> Menus = new Dictionary<string, Map>
+    {
+        { "Standard", Part("menu", new Map()) },
+        { "Full screen", Part("menu", new Map { { "menuSize", "Full screen" }, { "menuIcons", "Large" } }) },
+        { "Compact list", Part("menu", new Map { { "menuSize", "Compact" }, { "menuPlace", "Left" }, { "menuView", "List" }, { "menuIcons", "Small" }, { "menuRecent", true }, { "menuHome", false } }) },
+        { "Side panel", Part("menu", new Map { { "menuSize", "Side" }, { "menuPlace", "Left" }, { "menuView", "List" }, { "menuFolders", false } }) },
+        { "Shelf", Part("menu", new Map { { "menuSize", "Wide" }, { "menuIcons", "Large" }, { "menuFolders", false } }) },
+        { "Cards", Part("menu", new Map { { "menuView", "Cards" } }) },
+        { "Quick search", Part("menu", new Map { { "menuSize", "Small" }, { "menuView", "List" }, { "menuRecent", true }, { "menuHome", false }, { "menuFolders", false }, { "menuAll", false } }) },
+        { "Right hand", Part("menu", new Map { { "menuSize", "Side" }, { "menuPlace", "Right" }, { "menuFolders", false } }) }
+    };
+    // Which of the ready-made ones is in use.
+    public static string Chosen(Dictionary<string, Map> of)
+    {
+        foreach (var one in of) if (one.Value.All(p => Value(p.Key).Equals(p.Value))) return one.Key;
+        return "My own";
+    }
+
     // ---- Styles: a whole start, with theme, layout, bar and app menu together ----
 
     static Map Dressed(string theme, string layout, Map own)
     {
-        var all = Standard.Where(p => p.Key.StartsWith("bar") || p.Key.StartsWith("menu") || p.Key == "topLine" || p.Key == "corners" || p.Key == "cards" || p.Key == "size" || p.Key == "accent" || p.Key == "tint").ToDictionary(p => p.Key, p => p.Value);
+        var all = Standard.Where(p => (p.Key.StartsWith("bar") || p.Key.StartsWith("menu")) && (p.Key == "barShow" || !habits.Contains(p.Key)) || p.Key == "topLine" || p.Key == "corners" || p.Key == "cards" || p.Key == "size" || p.Key == "accent" || p.Key == "tint").ToDictionary(p => p.Key, p => p.Value);
         foreach (var p in Layouts[layout]) all[p.Key] = p.Value;
         all["theme"] = theme;
         if (layout == "Clean") all["tint"] = "Off";   // the wallpaper as it is
         foreach (var p in own) all[p.Key] = p.Value;
         return all;
     }
-    static Map Airy()
+    // A ready-made bar and app menu, when the bar shows, and how round the corners are.
+    static Map With(string bar, string menu, string show, string corners = "Round")
     {
-        return new Map { { "barShow", "Always" }, { "barFill", "Glass" }, { "barGroup", true }, { "barGrow", true }, { "barMenu", false }, { "barQuick", false }, { "barTray", false }, { "barClock", false }, { "barDate", false }, { "topLine", true }, { "menuSize", "Full screen" }, { "menuIcons", "Large" } };
+        var all = new Map(Bars[bar]);
+        foreach (var p in Menus[menu]) all[p.Key] = p.Value;
+        all["barShow"] = show; all["corners"] = corners;
+        return all;
     }
     public static readonly Dictionary<string, Map> Styles = new Dictionary<string, Map>
     {
         { "Console", Dressed("Midnight", "Console", new Map()) },
         { "Living room", Dressed("Ocean", "Couch", new Map { { "size", "Large" }, { "menuIcons", "Large" }, { "menuFolders", false } }) },
         { "Clean desktop", Dressed("Graphite", "Clean", new Map { { "barShow", "Always" }, { "barShape", "Full width" }, { "barFill", "Glass" }, { "barGroup", true }, { "menuRecent", true }, { "menuHome", false } }) },
-        { "Pearl", Dressed("Pearl", "Clean", Airy()) },
-        { "Onyx", Dressed("Onyx", "Clean", Airy()) },
+        { "Pearl", Dressed("Pearl", "Clean", With("Dock", "Full screen", "Always")) },
+        { "Onyx", Dressed("Onyx", "Clean", With("Dock", "Full screen", "Always")) },
         { "Classic", Dressed("Frost", "Clean", new Map { { "corners", "Square" }, { "barShow", "Always" }, { "barShape", "Full width" }, { "barSide", "Left" }, { "barNames", true }, { "menuSize", "Compact" }, { "menuPlace", "Left" }, { "menuView", "List" }, { "menuIcons", "Small" }, { "menuRecent", true }, { "menuHome", false } }) },
-        { "Quiet", Dressed("Black", "Clean", new Map { { "barShow", "At the edge" }, { "barSize", "Small" }, { "barGroup", true }, { "menuSize", "Compact" }, { "menuView", "List" }, { "menuRecent", true }, { "menuHome", false } }) }
+        { "Quiet", Dressed("Black", "Clean", new Map { { "barShow", "At the edge" }, { "barSize", "Small" }, { "barGroup", true }, { "menuSize", "Compact" }, { "menuView", "List" }, { "menuRecent", true }, { "menuHome", false } }) },
+        { "Arcade", Dressed("Venom", "Arcade", With("Islands", "Cards", "With the app menu")) },
+        { "Magazine", Dressed("Paper", "Magazine", With("Top bar", "Shelf", "Always", "Square")) },
+        { "Studio", Dressed("Dusk", "Corners", With("Islands", "Side panel", "Always")) },
+        { "Workday", Dressed("Storm", "Column", With("Taskbar", "Compact list", "Always", "Soft")) },
+        { "Good morning", Dressed("Peach", "Morning", With("Corner", "Cards", "At the edge")) }
     };
-    public static string Style
-    {
-        get { foreach (var s in Styles) if (s.Value.All(p => Value(p.Key).Equals(p.Value))) return s.Key; return "My own"; }
-    }
+    public static string Style { get { return Chosen(Styles); } }
     public static Map WholeStyle(string name)
     {
         var all = new Map(Styles[name]);
@@ -152,15 +217,22 @@ static class Look
 
     public static void ChooseFont(string key, string name) { Set(new Map { { key, name }, { "layoutFonts", false } }); }
 
-    public static readonly string[] Strips = { "Standard", "Cockpit", "Focus", "Lounge" };
+    // The sets of widgets for the home page: those in one block in the middle, and those made for the whole page.
+    public static readonly string[] Strips = { "Standard", "Cockpit", "Focus", "Lounge", "Vinyl" }, Pages = { "Corners", "Column", "Magazine", "Morning" };
 
     static string File_ { get { return Path.Combine(folder, "look.json"); } }
     static string Saved { get { return Path.Combine(folder, "looks"); } }
 
+    public static bool Broken;   // look.json was there but could not be read
+    static bool keep;            // and it has not been kept yet
+
     public static void Load(string dir)
     {
         folder = dir; past.Clear();
-        own = Read(File_) ?? new Map();
+        own = Read(File_);
+        for (int tries = 0; own == null && File.Exists(File_) && tries < 5; tries++) { System.Threading.Thread.Sleep(100); own = Read(File_); }   // another program may hold it for a moment
+        Broken = keep = own == null && File.Exists(File_);
+        own = own ?? new Map();
         // The sounds used to be on when this empty file was there.
         string before = Path.Combine(folder, "sounds-on");
         if (File.Exists(before)) { File.Delete(before); if (!own.ContainsKey("sounds")) { own["sounds"] = "Soft"; Write(); } }
@@ -197,7 +269,7 @@ static class Look
             object usual;
             if (v.Value == null || Standard.TryGetValue(v.Key, out usual) && v.Value.Equals(usual)) own.Remove(v.Key); else own[v.Key] = v.Value;
         }
-        if (before.Count != own.Count || own.Any(p => { object v; return !before.TryGetValue(p.Key, out v) || !p.Value.Equals(v); })) Remember(before);
+        if (before.Count != own.Count || own.Any(p => { object v; return !before.TryGetValue(p.Key, out v) || !Equals(p.Value, v); })) Remember(before);
         Write();
         Ui.Apply();
         Changed();
@@ -237,10 +309,7 @@ static class Look
         Set(next);
     }
 
-    public static string Layout
-    {
-        get { foreach (var l in Layouts) if (l.Value.All(p => Value(p.Key).Equals(p.Value))) return l.Key; return "My own"; }
-    }
+    public static string Layout { get { return Chosen(Layouts); } }
 
     public static Func<DateTime> Now = () => DateTime.Now;
     public static bool Night { get { int from; return Text("night") != "Off" && int.TryParse(Text("nightFrom"), out from) && (Now().Hour >= from || Now().Hour < 7); } }
@@ -284,6 +353,18 @@ static class Look
         Remember(new Map(own));
         Return(next);
     }
+    // For a copy of everything: all that is chosen here, with what the widgets hold, and the saved looks by their names.
+    public static Map Everything { get { return new Map(own); } }
+    public static Map Read(string name, bool saved) { return Read(Path.Combine(Saved, name + ".json")); }
+    public static void PutBack(Map next) { Remember(new Map(own)); if (next.ContainsKey("private")) own["private"] = next["private"]; Return(next); }
+    // False when it cannot be kept under that name. One that is there already stays as it is.
+    public static bool Keep(string name, Map look)
+    {
+        if (name.Trim() == "" || name.Length > 100 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.EndsWith(".")) return false;
+        string file = Path.Combine(SavedFolder(), name + ".json");
+        if (!File.Exists(file)) File.WriteAllText(file, json.Serialize(look.Where(p => p.Key != "private").ToDictionary(p => p.Key, p => p.Value)), new UTF8Encoding(false));
+        return true;
+    }
     public static void Forget(string name) { File.Delete(Path.Combine(Saved, name + ".json")); }
     public static string SavedFolder() { Directory.CreateDirectory(Saved); return Saved; }
 
@@ -302,13 +383,8 @@ static class Look
         Write();
     }
 
-    // Written beside the old one first, so that a power cut never leaves half a file.
-    static void Write()
-    {
-        string fresh = File_ + ".new";
-        File.WriteAllText(fresh, json.Serialize(own), new UTF8Encoding(false));
-        if (File.Exists(File_)) File.Replace(fresh, File_, null); else File.Move(fresh, File_);
-    }
+    // What could not be read is kept beside the new file, as there may be notes in it.
+    static void Write() { Files.Write(File_, json.Serialize(own), keep ? File_ + ".bad" : null); keep = false; }
 }
 
 static class Ui
@@ -332,11 +408,73 @@ static class Ui
         return brush;
     }
 
+    // Something pressed shows it at once: it shrinks a little while the button is down, and acts when let go.
+    // Only on things that have no other movement of their own. See Design/Motion in the notes.
+    // Opens a program, file, folder or link the way Explorer would. Shared by every window, so they all open things alike.
+    public static void Start(string target) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true, WorkingDirectory = Home(target) }); }
+    // Through Windows' own program for it, which comes back at once. Asked directly, this program would wait for a folder on a PC that is off.
+    public static void OpenFolder(string folder)
+    {
+        string explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(explorer, Quoted(folder)) { UseShellExecute = false });
+    }
+    // A whole drive keeps its last \, which before a " would mean something else.
+    public static string Quoted(string folder) { string plain = folder.TrimEnd('\\'); return plain.EndsWith(":") ? plain + "\\" : "\"" + plain + "\""; }
+    // A program is started from its own folder, as many games look for their files there. Anything else has none.
+    public static string Home(string target)
+    {
+        try { return target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && System.IO.Path.IsPathRooted(target) && System.IO.File.Exists(target) ? System.IO.Path.GetDirectoryName(target) : ""; }
+        catch (ArgumentException) { return ""; }
+    }
+
+    public static void Press(UIElement e)
+    {
+        if (e.RenderTransform != null && e.RenderTransform != Transform.Identity && !(e.RenderTransform is ScaleTransform)) return;
+        var s = e.RenderTransform as ScaleTransform;
+        if (s == null || s.IsFrozen) { s = new ScaleTransform(1, 1); e.RenderTransform = s; }
+        e.RenderTransformOrigin = new Point(0.5, 0.5);
+        Action<double> to = v =>
+        {
+            bool move = !Still && SystemParameters.ClientAreaAnimation;
+            foreach (DependencyProperty p in new[] { ScaleTransform.ScaleXProperty, ScaleTransform.ScaleYProperty })
+                if (move) s.BeginAnimation(p, new DoubleAnimation(v, TimeSpan.FromMilliseconds(100)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+                else { s.BeginAnimation(p, null); s.SetValue(p, v); }
+        };
+        e.PreviewMouseLeftButtonDown += delegate { to(0.97); };
+        e.PreviewMouseLeftButtonUp += delegate { to(1); };
+        e.MouseLeave += delegate { to(1); };
+    }
+
     public static void To(IAnimatable target, DependencyProperty prop, double value, bool animate)
     {
         if (!animate) { target.BeginAnimation(prop, null); ((DependencyObject)target).SetValue(prop, value); return; }
         target.BeginAnimation(prop, new DoubleAnimation(value, TimeSpan.FromMilliseconds(220)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
     }
+
+    // A list that goes on fades out at that edge, so that nobody takes its last row for the end.
+    public static void Fade(ScrollViewer list)
+    {
+        string now = "";
+        list.ScrollChanged += delegate
+        {
+            double high = list.ViewportHeight;
+            if (high <= 0) return;
+            bool above = list.VerticalOffset > 1, below = list.VerticalOffset < list.ScrollableHeight - 1;
+            string next = above + "," + below + "," + high;
+            if (next == now) return;
+            now = next;
+            if (!above && !below) { list.OpacityMask = null; return; }
+            double soft = Math.Min(0.4, FadeHigh / high);
+            var mask = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            mask.GradientStops.Add(new GradientStop(above ? Colors.Transparent : Colors.Black, 0)); mask.GradientStops.Add(new GradientStop(Colors.Black, soft));
+            mask.GradientStops.Add(new GradientStop(Colors.Black, 1 - soft)); mask.GradientStops.Add(new GradientStop(below ? Colors.Transparent : Colors.Black, 1));
+            mask.Freeze();
+            list.OpacityMask = mask;
+        };
+    }
+    const double FadeHigh = 40;
+    // Scrolls so far that it stands clear of that edge. For the arrows only: under the mouse the list would run away.
+    public static void Seen(FrameworkElement e) { e.BringIntoView(new Rect(0, -FadeHigh, e.ActualWidth, e.ActualHeight + 2 * FadeHigh)); }
 
     // A window's content comes up from just below, so it is clear that something opened.
     public static void Arrive(FrameworkElement e)
@@ -401,19 +539,41 @@ static class Ui
     static Color Lift(Color c, int by, byte alpha) { return Color.FromArgb(alpha, (byte)Math.Min(255, c.R + by), (byte)Math.Min(255, c.G + by), (byte)Math.Min(255, c.B + by)); }
     static void Pour(LinearGradientBrush b, Color top, Color bottom) { b.GradientStops[0].Color = top; b.GradientStops[1].Color = bottom; }
     static double Light(Color x) { return 0.2126 * Math.Pow(x.R / 255.0, 2.2) + 0.7152 * Math.Pow(x.G / 255.0, 2.2) + 0.0722 * Math.Pow(x.B / 255.0, 2.2); }
-    static Color Mix(Color a, Color b, double k) { return Color.FromRgb((byte)(a.R + (b.R - a.R) * k), (byte)(a.G + (b.G - a.G) * k), (byte)(a.B + (b.B - a.B) * k)); }
+    public const double Tint = 0.12;   // how much of the accent there is in a tinted bar
+    public static Color Mix(Color a, Color b, double k) { return Color.FromRgb((byte)(a.R + (b.R - a.R) * k), (byte)(a.G + (b.G - a.G) * k), (byte)(a.B + (b.B - a.B) * k)); }
+
+    // Windows' own switches: "Transparency effects" off makes every panel solid, and a contrast theme
+    // gives its own colours to everything. Both are followed when they change, too.
+    static bool listening;
+    public static bool SeeThrough
+    {
+        get
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                    return !(k != null && k.GetValue("EnableTransparency") is int && (int)k.GetValue("EnableTransparency") == 0);
+            }
+            catch (Exception) { return true; }
+        }
+    }
 
     public static void Apply()
     {
         Fonts.Apply();
+        if (!listening && Application.Current != null)
+        {
+            listening = true;
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += delegate { var a = Application.Current; if (a != null) a.Dispatcher.BeginInvoke(new Action(Apply)); };
+        }
         Theme t = Look.Theme;
         string cards = Look.Text("cards");
-        byte thin = (byte)(cards == "Solid" ? 255 : cards == "Clear" ? 105 : t.Light ? 214 : 182);
+        bool clear = SeeThrough && !SystemParameters.HighContrast;
+        byte thin = (byte)(cards == "Solid" || !clear ? 255 : cards == "Clear" ? 105 : t.Light ? 214 : 182);
         Pour(Panel, Lift(t.Top, 0, 250), Lift(t.Bottom, 0, 250));
         Pour(Card, Lift(t.Top, t.Light ? 0 : 5, thin), Lift(t.Bottom, t.Light ? 0 : 4, (byte)Math.Min(255, thin + 10)));
         string fill = Look.Text("barFill");
-        byte solid = (byte)(fill == "Glass" ? (t.Light ? 222 : 200) : fill == "Clear" ? (t.Light ? 170 : 130) : 250);
-        Pour(Bar, Lift(t.Top, 0, solid), Lift(t.Bottom, 0, solid));
+        byte solid = (byte)(!clear ? 255 : fill == "Glass" ? (t.Light ? 222 : 200) : fill == "Clear" ? (t.Light ? 170 : 130) : 250);
         string tint = Look.Text("tint");
         double much = tint == "Off" ? 0 : tint == "Strong" ? 0.8 : 0.34;   // light: the wallpaper stays what you see first
         Pour(Wash, Faded(t.High, (byte)(t.High.A * much)), Faded(t.Low, (byte)(t.Low.A * much)));
@@ -426,7 +586,17 @@ static class Ui
 
         Color was = Look.Accent ?? lamps, c = was, goal = t.Light ? Colors.Black : Colors.White;
         for (double k = 0.1; (t.Light ? Light(c) > 0.165 : Light(c) < 0.28) && k <= 1; k += 0.05) c = Mix(was, goal, k);
+        if (fill == "Tinted") Pour(Bar, Lift(Mix(t.Top, c, Tint), 0, 250), Lift(Mix(t.Bottom, c, Tint), 0, 250)); else Pour(Bar, Lift(t.Top, 0, solid), Lift(t.Bottom, 0, solid));
         Room = c; Accent.Color = c; OnAccent.Color = Light(c) > 0.18 ? Color.FromRgb(11, 13, 18) : Colors.White;
+        if (SystemParameters.HighContrast)
+        {
+            // The contrast theme's own colours, and nothing see-through.
+            Color back = SystemColors.WindowColor, text = SystemColors.WindowTextColor;
+            Pour(Panel, back, back); Pour(Card, back, back); Pour(Bar, back, back); Pour(Wash, Colors.Transparent, Colors.Transparent);
+            Fore.Color = text; Soft.Color = text; Edge.Color = text; Ink.Color = back;
+            for (int i = 0; i < 256; i++) if (fills[i] != null) fills[i].Color = i < 100 ? back : text;
+            Accent.Color = SystemColors.HighlightColor; OnAccent.Color = SystemColors.HighlightTextColor;
+        }
 
         for (int i = rounded.Count - 1; i >= 0; i--)
         {
@@ -445,6 +615,21 @@ static class Ui
         if (rounded.Count > 400) rounded.RemoveAll(r => !r.Item1.IsAlive);
         rounded.Add(Tuple.Create(new WeakReference(b), radius));
         return b;
+    }
+
+    // Takes something out of where it stands, so that it can be put somewhere else.
+    public static void Free(FrameworkElement part)
+    {
+        var row = part.Parent as Panel; var one = part.Parent as Decorator;
+        if (row != null) row.Children.Remove(part); else if (one != null) one.Child = null;
+    }
+
+    // A window without Windows' frame, that places itself, lies on top and is not on a taskbar.
+    public static void Own(Window w)
+    {
+        w.WindowStyle = WindowStyle.None; w.AllowsTransparency = true; w.Background = Brushes.Transparent; w.ResizeMode = ResizeMode.NoResize;
+        w.ShowInTaskbar = false; w.Topmost = true; w.WindowStartupLocation = WindowStartupLocation.Manual; w.UseLayoutRounding = true;
+        Fonts.Wear(w); w.Foreground = Fore;
     }
 
     // Makes a window as large as the chosen text size asks for, but never larger than the screen.

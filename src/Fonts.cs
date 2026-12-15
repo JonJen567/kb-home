@@ -83,5 +83,9 @@ static class Fonts
     // All text in a window.
     public static void Wear(FrameworkElement e) { e.SetResourceReference(TextElement.FontFamilyProperty, "Text"); e.SetResourceReference(TextElement.FontWeightProperty, "Weight"); }
     // The clock and headings.
-    public static void Head(params FrameworkElement[] all) { foreach (FrameworkElement e in all) e.SetResourceReference(TextElement.FontFamilyProperty, "Big"); }
+    // Digits of one height: those of Georgia hang below the line by themselves, and a clock would touch what is under it.
+    public static void Head(params FrameworkElement[] all)
+    {
+        foreach (FrameworkElement e in all) { e.SetResourceReference(TextElement.FontFamilyProperty, "Big"); Typography.SetNumeralStyle(e, FontNumeralStyle.Lining); }
+    }
 }

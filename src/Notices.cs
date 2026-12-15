@@ -24,13 +24,14 @@ class Notice
 // They are only read and shown, never stored.
 class Notices
 {
-    const int Most = 8;
+    const int Most = 30;
     readonly string marker;
     readonly Dictionary<uint, Notice> known = new Dictionary<uint, Notice>();
     public List<Notice> Items = new List<Notice>();
     public event Action Changed = delegate { };
     public bool Blocked;   // switched off in Windows' privacy settings
     bool busy;
+    string shown;
 
     public Notices(string folder) { marker = Path.Combine(folder, "notifications-off"); }
 
@@ -55,8 +56,9 @@ class Notices
 
     void Show(List<Notice> now)
     {
-        if (now.Select(n => n.Id).SequenceEqual(Items.Select(n => n.Id))) return;
-        Items = now;
+        string state = Enabled + " " + Blocked;   // an empty list says why it is empty
+        if (state == shown && now.Select(n => n.Id).SequenceEqual(Items.Select(n => n.Id))) return;
+        Items = now; shown = state;
         Changed();
     }
 
@@ -74,8 +76,7 @@ class Notices
         {
             Notice notice;
             if (!known.TryGetValue(n.Id, out notice)) known[n.Id] = notice = Make(n);
-            if (notice.Title != "") list.Add(notice);
-            if (list.Count == Most) break;
+            if (notice.Title != "" && list.Count < Most) list.Add(notice);   // the rest is known too, for when all from one program are removed
         }
         return list;
     }
@@ -93,11 +94,23 @@ class Notices
         return notice;
     }
 
-    // Also takes it out of Windows' notification centre.
-    public void Remove(Notice notice)
+    // These also take them out of Windows' notification centre.
+    public void Clear()
     {
-        try { UserNotificationListener.Current.RemoveNotification(notice.Id); } catch (Exception) { }   // already gone
-        Items = Items.Where(n => n != notice).ToList();
+        try { UserNotificationListener.Current.ClearNotifications(); } catch (Exception) { }   // blocked in Windows
+        Items = new List<Notice>();
+        Changed();
+    }
+    public void Remove(Notice notice) { Remove(n => n == notice); }
+    // All from the same program.
+    public void RemoveLike(Notice notice) { Remove(n => Same(n, notice)); }
+    public static bool Same(Notice a, Notice b) { return a.AppId == b.AppId && a.App == b.App; }
+    void Remove(Predicate<Notice> which)
+    {
+        // Also the ones there was no room for in the list.
+        foreach (uint id in known.Values.Concat(Items).Where(n => which(n)).Select(n => n.Id).Distinct().ToList())
+            try { UserNotificationListener.Current.RemoveNotification(id); } catch (Exception) { }   // already gone
+        Items = Items.Where(n => !which(n)).ToList();
         Changed();
         Refresh();
     }
@@ -109,10 +122,12 @@ class NoticeList : StackPanel
     static readonly Dictionary<string, ImageSource> icons = new Dictionary<string, ImageSource>();
     readonly Notices notices;
     readonly int most;
+    readonly bool words;
 
-    public NoticeList(Notices source, int room)
+    // With words it says so when there is nothing to show.
+    public NoticeList(Notices source, int room, bool say)
     {
-        notices = source; most = Math.Max(1, room);
+        notices = source; most = Math.Max(1, room); words = say;
         notices.Changed += Fill;
         Fill();
     }
@@ -121,6 +136,10 @@ class NoticeList : StackPanel
     {
         Children.Clear();
         foreach (Notice n in notices.Items.Take(most)) Children.Add(Row(n));
+        if (!words || Children.Count > 0) return;
+        var none = new TextBlock { Text = notices.Blocked ? "Windows does not let KB.Home read notifications. Press here to change that." : notices.Enabled ? "No new notifications" : "Notifications are turned off in the menu, under Widgets.", FontSize = 19, Foreground = Ui.Soft, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, Margin = new Thickness(20, 40, 20, 0) };
+        if (notices.Blocked) { none.Cursor = Cursors.Hand; none.MouseLeftButtonUp += delegate { Ui.Start("ms-settings:privacy-notifications"); }; }
+        Children.Add(none);
     }
     public void Stop() { notices.Changed -= Fill; }
 
@@ -146,14 +165,16 @@ class NoticeList : StackPanel
         if (n.Text != "") words.Children.Add(new TextBlock { Text = n.Text, FontSize = 16, Opacity = 0.75, TextTrimming = TextTrimming.CharacterEllipsis });
         var time = new TextBlock { Text = Look.Time(n.Time), FontSize = 16, Opacity = 0.65, VerticalAlignment = VerticalAlignment.Center };
         var cross = new Border { Width = 44, Height = 44, Background = Brushes.Transparent, Margin = new Thickness(8, 0, 0, 0), Child = new TextBlock { Text = "\uE711", FontFamily = Ui.Icons, FontSize = 14, Opacity = 0.65, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } };
-        cross.ToolTip = "Remove";
+        bool more = n.App != "" && notices.Items.Count(i => Notices.Same(i, n)) > 1;
+        cross.ToolTip = more ? "Remove. Right click: all from " + n.App : "Remove";
+        if (more) cross.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; notices.RemoveLike(n); };
         System.Windows.Automation.AutomationProperties.SetName(cross, "Remove notification from " + n.App);
         cross.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; notices.Remove(n); };
 
         var line = new DockPanel();
         DockPanel.SetDock(face, Dock.Left); DockPanel.SetDock(cross, Dock.Right); DockPanel.SetDock(time, Dock.Right);
         line.Children.Add(face); line.Children.Add(cross); line.Children.Add(time); line.Children.Add(words);
-        var row = new Border { Height = 66, Margin = new Thickness(0, 0, 0, 9), Padding = new Thickness(20, 0, 10, 0), Background = Ui.Card, BorderBrush = Ui.Edge, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Child = line };
+        var row = new PressBox { Height = 66, Margin = new Thickness(0, 0, 0, 9), Padding = new Thickness(20, 0, 10, 0), Background = Ui.Card, BorderBrush = Ui.Edge, BorderThickness = new Thickness(1), Cursor = Cursors.Hand, Child = line };
         Ui.Round(row, 22);
         System.Windows.Documents.TextElement.SetForeground(row, Ui.Fore);
         HomeWindow.Click(row, "Open " + n.App, delegate

@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -8,22 +10,27 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Automation;
 
-// Moves play from the PC to the PS5: opens Remote Play (which wakes the console), lets go of the
-// controller and switches the monitor to the input the console is on. Also switches back.
-// Turned on in the menu. Kept in the file "ps5": the console's input, the PC's input and the monitor. An empty file means HDMI.
+// Shows another device that shares a monitor with this PC, such as a console or a laptop, and the PC again. For a PS5 it also
+// opens Remote Play (which wakes the console) and lets go of the controller.
+// Turned on in the menu. Kept in the file "ps5", from when it was only for that: the device's input, the PC's input, the monitor,
+// what the device is, and "fixed" when the PC's input was chosen and not found. An empty file means a PS5 on HDMI.
 class PlayStation
 {
-    public static readonly string[] Inputs = { "HDMI 1", "HDMI 2", "DisplayPort 1", "DisplayPort 2", "Samsung HDMI" };
-    static readonly int[] codes = { 17, 18, 15, 16, 5 };
+    // There is no agreed number for USB-C: many monitors call it DisplayPort 2. Find asks the monitor instead.
+    public static readonly string[] Inputs = { "HDMI 1", "HDMI 2", "DisplayPort 1", "DisplayPort 2", "USB-C", "DVI", "Samsung HDMI" };
+    static readonly int[] codes = { 17, 18, 15, 16, 27, 3, 5 };
+    public static readonly string[] Kinds = { "PS5", "Xbox", "Switch", "Steam Deck", "Console", "Laptop", "Work PC", "Other PC", "TV box", "Camera", "Other device" };
+    const string NoAnswer = "The monitor does not answer. Turn on DDC/CI in the monitor's own menu, and connect it without a hub or dock.";
     static string file = "";
     static int console, pc;
-    static string monitorId = "";
+    static bool fixedPc;
+    static string monitorId = "", kind = "PS5";
     readonly Action<string> say;
-    bool waiting, skip;
+    bool waiting, skip, silent;
     bool onScreen;
     public event Action Changed = delegate { };
 
-    // True while the monitor shows the console.
+    // True while the monitor shows the other device.
     public bool OnScreen { get { return onScreen; } private set { onScreen = value; Changed(); } }
 
     public PlayStation(Action<string> report, string folder)
@@ -34,15 +41,18 @@ class PlayStation
 
     static void Read()
     {
-        console = pc = 0; monitorId = "";
+        console = pc = 0; monitorId = ""; kind = "PS5"; fixedPc = false;
         if (!System.IO.File.Exists(file)) return;
-        string[] p = System.IO.File.ReadAllText(file).Trim().Split('|');
+        string[] p;
+        try { p = System.IO.File.ReadAllText(file).Trim().Split('|'); } catch (Exception) { return; }   // in use, or it may not be read
         int.TryParse(p[0], out console);
         if (p.Length > 2) { int.TryParse(p[1], out pc); monitorId = p[2]; }
+        if (p.Length > 3 && Array.IndexOf(Kinds, p[3]) >= 0) kind = p[3];
+        fixedPc = p.Length > 4 && p[4] == "fixed";
     }
-    static void Save() { System.IO.File.WriteAllText(file, console + "|" + pc + "|" + monitorId); }
+    static void Save() { System.IO.File.WriteAllText(file, console + "|" + pc + "|" + monitorId + "|" + kind + (fixedPc ? "|fixed" : "")); }
 
-    // Remote Play is what wakes the console, so without it there is nothing to offer.
+    // Remote Play is what wakes the console, so without it a PS5 is only shown, as any other device.
     public static bool Possible
     {
         get { return System.IO.File.Exists(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Sony\PS Remote Play\RemotePlay.exe")); }
@@ -50,12 +60,33 @@ class PlayStation
     public bool Enabled
     {
         get { return file != "" && System.IO.File.Exists(file); }
-        set { if (value) { System.IO.File.WriteAllText(file, ""); Read(); } else System.IO.File.Delete(file); }
+        set
+        {
+            if (!value) { System.IO.File.Delete(file); return; }
+            if (System.IO.File.Exists(file)) return;
+            Read(); kind = Possible ? "PS5" : "Other device"; Save();
+        }
     }
+    public bool Wakes { get { return kind == "PS5" && Possible; } }
 
-    // Which input of the monitor the console is on.
-    public string InputName { get { return Inputs[Math.Max(0, Array.IndexOf(codes, ConsoleInput))]; } }
-    public void NextInput(int step) { console = codes[(Math.Max(0, Array.IndexOf(codes, ConsoleInput)) + step + codes.Length) % codes.Length]; Save(); }
+    public string Kind { get { return kind; } }
+    public void NextKind(int step) { kind = Kinds[(Array.IndexOf(Kinds, kind) + step + Kinds.Length) % Kinds.Length]; Save(); Changed(); }
+    // In a sentence: "the laptop", but "the PS5".
+    public string Called { get { return "the " + (Array.IndexOf(Kinds, kind) < 4 || kind == "TV box" ? kind : char.ToLower(kind[0]) + kind.Substring(1)); } }
+
+    // Which input of the monitor the device is on, and which the PC. Zero is automatic: what the monitor showed before the first switch.
+    static string NameOf(int input) { int i = Array.IndexOf(codes, input); return i < 0 ? "Input " + input : Inputs[i]; }
+    static int Next(int input, int step) { int i = Array.IndexOf(codes, input); return codes[i < 0 ? 0 : (i + step + codes.Length) % codes.Length]; }
+    public string InputName { get { return NameOf(ConsoleInput); } }
+    public void NextInput(int step) { console = Next(ConsoleInput, step); Save(); }
+    public string PcInputName { get { return fixedPc ? NameOf(pc) : "Automatic"; } }
+    public void NextPcInput(int step)
+    {
+        int i = fixedPc ? Array.IndexOf(codes, pc) + 1 : 0;   // automatic stands before the first
+        i = (i + step + codes.Length + 1) % (codes.Length + 1);
+        fixedPc = i > 0; pc = i > 0 ? codes[i - 1] : 0;
+        Save();
+    }
     static int ConsoleInput { get { return console != 0 ? console : Samsung ? 5 : 17; } }
 
     // Some Samsung monitors, such as the Odyssey G5, report DisplayPort as 6 but only obey 15.
@@ -64,7 +95,12 @@ class PlayStation
     static uint Order(int input) { return (uint)(Samsung && input == 6 ? 15 : input); }
 
     // Asks the monitor, because its own button can change the input too.
-    public async Task Refresh() { OnScreen = await Task.Run(() => Input()) == ConsoleInput; }
+    public async Task Refresh()
+    {
+        int now = await Task.Run(() => Input());
+        silent = now < 0;
+        if (!silent) OnScreen = now == ConsoleInput;   // some do not answer the PC while they show something else
+    }
 
     public async Task Toggle()
     {
@@ -74,11 +110,53 @@ class PlayStation
         {
             await Refresh();
             if (OnScreen) { await Show(false); return; }
-            say("Looking for the PS5");
-            if (!await Task.Run(() => IsOn()) && !await Wake()) return;
-            string pad = await Task.Run(() => ReleaseController());
+            string pad = "";
+            if (Wakes)
+            {
+                say("Looking for the PS5");
+                if (!await Task.Run(() => IsOn()) && !await Wake()) return;
+                pad = " " + await Task.Run(() => ReleaseController());
+            }
             await Show(true);
-            if (OnScreen) say("Showing the PS5. " + pad);
+            if (OnScreen) say("Showing " + Called + "." + pad);
+        }
+        finally { waiting = false; }
+    }
+
+    // Shows the device for a moment and comes back by itself, as nobody can press anything here while the monitor shows something else.
+    public async Task<string> Try(int milliseconds = 10000)
+    {
+        if (waiting) return "The monitor is being switched already.";
+        waiting = true;
+        try
+        {
+            await Show(true);
+            if (!OnScreen) return silent ? NoAnswer : "The monitor stayed on the PC. Try another input, or find it.";
+            await Task.Delay(milliseconds);
+            await Show(false);
+            return OnScreen ? "The monitor did not come back by itself. Use its own button." : "It went to " + InputName + " and back.";
+        }
+        finally { waiting = false; }
+    }
+
+    // Learns the input of the device from the monitor, while the person changes it with the monitor's own button.
+    public async Task<string> Find(int milliseconds = 60000)
+    {
+        if (waiting) return "The monitor is being switched already.";
+        waiting = true;
+        try
+        {
+            int start = await Task.Run(() => Input());
+            if (start < 0) return NoAnswer;
+            int seen = await Task.Run(() =>
+            {
+                for (DateTime end = DateTime.Now.AddMilliseconds(milliseconds); DateTime.Now < end; Thread.Sleep(Pause)) { int now = Ask(); if (now > 0 && now != start) return now; }
+                return 0;
+            });
+            if (seen == 0) return "No other input was seen. Choose it from the list instead.";
+            console = seen; if (!fixedPc) pc = start;
+            Save();
+            return "Found: " + InputName + ".";
         }
         finally { waiting = false; }
     }
@@ -220,24 +298,108 @@ class PlayStation
     [DllImport("dxva2.dll")] static extern bool SetVCPFeature(IntPtr handle, byte code, uint value);
     [DllImport("dxva2.dll")] static extern bool GetVCPFeatureAndVCPFeatureReply(IntPtr handle, byte code, out uint type, out uint value, out uint max);
 
-    // The monitor used before, or else the main one. Null when there is none. Zero is a real handle here.
-    static IntPtr? Monitor()
+    class Place { public IntPtr Handle; public string Model, Id, Name; public bool Main; }
+
+    // Every screen, the main one first. Two of the same model are told apart by where they are connected.
+    static List<Place> Places()
     {
-        IntPtr? found = null;
+        var found = new List<Place>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, delegate(IntPtr m, IntPtr dc, IntPtr r, IntPtr d)
         {
             var info = new MonitorInfo { size = Marshal.SizeOf(typeof(MonitorInfo)) };
             var device = new DisplayDevice { size = Marshal.SizeOf(typeof(DisplayDevice)) };
-            var list = new Physical[1];
             if (!GetMonitorInfo(m, ref info) || !EnumDisplayDevices(info.device, 0, ref device, 0)) return true;
             string[] parts = device.id.Split('\\');   // MONITOR\SAM7052\{...}
-            string model = parts.Length > 1 ? parts[1] : "";
-            if (model == "" || (monitorId == "" ? (info.flags & 1) == 0 : model != monitorId) || !GetPhysicalMonitorsFromHMONITOR(m, 1, list)) return true;
-            found = list[0].handle; samsung = model.StartsWith("SAM");
-            if (monitorId == "") monitorId = model;   // it must be found again when it is no longer the main one
-            return false;
+            if (parts.Length < 2 || parts[1] == "") return true;
+            found.Add(new Place { Handle = m, Model = parts[1], Id = parts[1] + (parts.Length > 3 ? "#" + parts[3] : ""), Main = (info.flags & 1) != 0, Name = (info.all.right - info.all.left) + " x " + (info.all.bottom - info.all.top) });
+            return true;
         }, IntPtr.Zero);
-        return found;
+        return found.OrderBy(p => p.Main ? 0 : 1).ToList();
+    }
+
+    // The same name for a screen as above, from what Windows calls it now ("\\\\.\\DISPLAY2"). That one when the screen says nothing.
+    public static string IdOf(string name)
+    {
+        var device = new DisplayDevice { size = Marshal.SizeOf(typeof(DisplayDevice)) };
+        string[] parts = EnumDisplayDevices(name, 0, ref device, 0) ? device.id.Split('\\') : new string[0];
+        return parts.Length < 2 || parts[1] == "" ? name : parts[1] + (parts.Length > 3 ? "#" + parts[3] : "");
+    }
+
+    // Which number each of these screens has among the extra ones. `kept` is which screen had each number the last time, and is
+    // brought up to date. A known screen keeps its number, also while one before it is off. A new one takes the lowest number
+    // whose screen is not here, so that the second screen at another desk gets the widgets of the second screen.
+    public static int[] Numbers(string[] kept, IList<string> here)
+    {
+        var numbers = Enumerable.Repeat(-1, here.Count).ToArray();
+        for (int i = 0; i < numbers.Length; i++) numbers[i] = Enumerable.Range(0, kept.Length).Where(n => kept[n] == here[i] && !numbers.Contains(n)).DefaultIfEmpty(-1).First();
+        for (int i = 0; i < numbers.Length; i++)
+        {
+            if (numbers[i] >= 0) continue;
+            numbers[i] = Enumerable.Range(0, kept.Length).First(n => !numbers.Contains(n));
+            kept[numbers[i]] = here[i];
+        }
+        return numbers;
+    }
+
+    // Which of these is meant: that very one, another of its model when it was moved, or the main one when none was chosen. -1 for none.
+    public static int Pick(string wanted, string[] ids)
+    {
+        if (wanted == "") return ids.Length > 0 ? 0 : -1;
+        int at = Array.IndexOf(ids, wanted);
+        return at >= 0 ? at : Array.FindIndex(ids, id => id.Split('#')[0] == wanted.Split('#')[0]);
+    }
+
+    public string MonitorName
+    {
+        get
+        {
+            List<Place> all = Places();
+            int at = Pick(monitorId, all.Select(p => p.Id).ToArray());
+            return at < 0 ? "Not connected" : (all[at].Main ? "Main screen, " : "Screen " + (at + 1) + ", ") + all[at].Name;
+        }
+    }
+    public void NextMonitor(int step)
+    {
+        List<Place> all = Places();
+        if (all.Count == 0) return;
+        monitorId = all[(Math.Max(0, Pick(monitorId, all.Select(p => p.Id).ToArray())) + step + all.Count) % all.Count].Id;
+        if (!fixedPc) pc = 0;   // the PC is on another input there
+        Save();
+    }
+
+    // Null when the monitor is not there. Zero is a real handle here.
+    static IntPtr? Monitor()
+    {
+        List<Place> all = Places();
+        int at = Pick(monitorId, all.Select(p => p.Id).ToArray());
+        var list = new Physical[1];
+        if (at < 0 || !GetPhysicalMonitorsFromHMONITOR(all[at].Handle, 1, list)) return null;
+        samsung = all[at].Model.StartsWith("SAM");
+        if (monitorId == "") monitorId = all[at].Id;   // it must be found again when it is no longer the main one
+        return list[0].handle;
+    }
+
+    // One question and one order to the monitor. The tests put a made-up monitor here.
+    public static Func<int> Ask = AskMonitor;
+    public static Func<uint, bool> Tell = TellMonitor;
+    public static int Pause = 250, Settle = 1500, Patience = 20000;   // thousandths of a second
+
+    static int AskMonitor()
+    {
+        IntPtr? monitor = Monitor();
+        if (monitor == null) return -1;
+        uint type, value, max;
+        bool ok = GetVCPFeatureAndVCPFeatureReply(monitor.Value, 0x60, out type, out value, out max);
+        DestroyPhysicalMonitor(monitor.Value);
+        return ok ? (int)(value & 255) : -1;
+    }
+    static bool TellMonitor(uint input)
+    {
+        IntPtr? monitor = Monitor();
+        if (monitor == null) return false;
+        bool sent = SetVCPFeature(monitor.Value, 0x60, input);
+        DestroyPhysicalMonitor(monitor.Value);
+        return sent;
     }
 
     // The monitor misses a command now and then, so reading and setting are tried several times.
@@ -245,15 +407,9 @@ class PlayStation
     {
         for (int i = 0; i < 8; i++)
         {
-            IntPtr? monitor = Monitor();
-            if (monitor != null)
-            {
-                uint type, value, max;
-                bool ok = GetVCPFeatureAndVCPFeatureReply(monitor.Value, 0x60, out type, out value, out max);
-                DestroyPhysicalMonitor(monitor.Value);
-                if (ok) return (int)(value & 255);
-            }
-            Thread.Sleep(250);
+            int now = Ask();
+            if (now >= 0) return now;
+            Thread.Sleep(Pause);
         }
         return -1;
     }
@@ -262,32 +418,32 @@ class PlayStation
     {
         bool done = await Task.Run(() => Switch(play));
         if (done) OnScreen = play;
-        if (!done) say("The monitor did not switch. Use the button on the monitor.");
+        if (!done) { silent = await Task.Run(() => Ask()) < 0; say(silent ? NoAnswer : "The monitor did not switch. Use the button on the monitor."); }
         else if (!play) say("Showing the PC");
     }
 
     // Counts as done only when the monitor itself reports the new input. It sometimes refuses a command, or
-    // accepts one and does nothing, so this keeps trying for a while.
+    // accepts one and does nothing, so this keeps trying for a while. One that took the order and then stays silent has gone to the
+    // other device: some only answer the one they show.
     static bool Switch(bool play)
     {
         int now = Input();
-        if (play && now > 0 && now != ConsoleInput && now != pc) { pc = now; Save(); }   // the way back
-        DateTime end = DateTime.Now.AddSeconds(20);
+        if (play && now > 0 && now != ConsoleInput && now != pc && !fixedPc) { pc = now; Save(); }   // the way back
+        bool answered = now >= 0;
+        int quiet = 0;
+        DateTime end = DateTime.Now.AddMilliseconds(Patience);
         while (DateTime.Now < end)
         {
             bool sent = false;
             for (int i = 0; i < 4 && !sent; i++)
             {
-                IntPtr? monitor = Monitor();
-                if (monitor != null)
-                {
-                    sent = SetVCPFeature(monitor.Value, 0x60, play ? (uint)ConsoleInput : pc > 0 ? Order(pc) : 15);
-                    DestroyPhysicalMonitor(monitor.Value);
-                }
-                if (!sent) Thread.Sleep(250);
+                sent = Tell(play ? (uint)ConsoleInput : pc > 0 ? Order(pc) : 15);
+                if (!sent) Thread.Sleep(Pause);
             }
-            Thread.Sleep(1500);
+            Thread.Sleep(Settle);
             now = Input();
+            quiet = sent && now < 0 ? quiet + 1 : 0;
+            if (play && answered && quiet == 2) return true;
             if (play ? now == ConsoleInput : now > 0 && now != ConsoleInput) return true;
         }
         return false;

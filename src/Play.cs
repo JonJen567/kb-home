@@ -27,10 +27,18 @@ static class Played
                     string exe = game.GetValue("MatchedExeFullPath") as string;
                     object when = game.GetValue("LastAccessed");
                     if (string.IsNullOrEmpty(exe) || !(when is long) || (long)when <= 0) continue;
-                    try { found.Add(Tuple.Create(Plain(exe), DateTime.FromFileTime((long)when))); } catch (ArgumentOutOfRangeException) { }
+                    try { found.Add(Tuple.Create(exe, DateTime.FromFileTime((long)when))); } catch (ArgumentOutOfRangeException) { }
                 }
         }
         return found;
+    }
+
+    // A folder has to be in the path as it is, up to its last backslash: "Example" is not "Example 2". A title is compared without spaces and signs.
+    public static bool Belongs(string exe, string folder, string title)
+    {
+        if (!string.IsNullOrEmpty(folder)) return folder.Trim('\\').Length > 0 && exe.IndexOf(folder, StringComparison.OrdinalIgnoreCase) >= 0;
+        string key = Plain(title);
+        return key.Length >= 4 && Plain(exe).Contains(key);
     }
 
     // Fills in the newest time known for each game, by the folder name or title that is part of the program's path.
@@ -39,9 +47,7 @@ static class Played
         List<Tuple<string, DateTime>> list = Read();
         foreach (Item game in games)
         {
-            string key = Plain(game.Folder ?? game.Label);
-            if (key.Length < 4) continue;
-            foreach (var entry in list) if (entry.Item2 > game.Played && entry.Item1.Contains(key)) game.Played = entry.Item2;
+            foreach (var entry in list) if (entry.Item2 > game.Played && Belongs(entry.Item1, game.Folder, game.Label)) game.Played = entry.Item2;
         }
     }
 
@@ -125,6 +131,30 @@ static class Pictures
         tiny.Freeze();
         return tiny;
     }
+
+    // Fades a picture out from its middle to its foot, into what lies behind. The fade is in the picture itself: as a mask over
+    // the page it made the graphics card keep several pictures as large as the screen, a hundred megabytes or more.
+    // Shape is the width of its place divided by the height, as what does not fit there is cut off below; 0 when nothing is.
+    public static BitmapSource Faded(BitmapSource picture, double shape)
+    {
+        if (picture == null) return null;
+        int wide = picture.PixelWidth * 4, rows = picture.PixelHeight, high = Math.Max(rows, 32);   // a tiny one needs more rows to fade over
+        var from = new byte[wide * rows]; var to = new byte[wide * high];
+        new FormatConvertedBitmap(picture, PixelFormats.Pbgra32, null, 0).CopyPixels(from, wide, 0);
+        double seen = shape <= 0 ? 1 : Math.Min(1, picture.PixelWidth / (shape * rows));
+        for (int y = 0; y < high; y++)
+        {
+            double at = (y + 0.5) / high, row = Math.Max(0, Math.Min(rows - 1, at * rows - 0.5));
+            int strength = (int)Math.Round(256 * Math.Max(0, Math.Min(1, (0.97 - at / seen) / 0.47)));   // gone just before the foot, so no edge shows while it moves
+            int a = (int)row * wide, b = Math.Min((int)row + 1, rows - 1) * wide, part = (int)Math.Round(256 * (row - (int)row)), o = y * wide;
+            if (strength == 0) break;
+            if (strength == 256 && part == 0) { Buffer.BlockCopy(from, a, to, o, wide); continue; }
+            for (int x = 0; x < wide; x++) to[o + x] = (byte)(((from[a + x] * (256 - part) + from[b + x] * part) * strength + 32768) >> 16);
+        }
+        BitmapSource faded = BitmapSource.Create(picture.PixelWidth, high, 96, 96, PixelFormats.Pbgra32, null, to, wide);
+        faded.Freeze();
+        return faded;
+    }
 }
 
 // The games played last, as one wide card and some upright ones.
@@ -134,6 +164,7 @@ class Shelf : Canvas
     readonly List<Border> cards = new List<Border>();
     double tall;
     double side;   // 0 from the left, 0.5 in the middle, 1 from the right
+    double inset;
     public List<Item> Items = new List<Item>();
     public int Selected;
     public Action<Item> Opened;
@@ -145,8 +176,8 @@ class Shelf : Canvas
 
     public void Resize(double width, double height, double from)
     {
-        if (width == Width && height == tall && from == side) return;
-        Width = width; tall = height; Height = height + 2 * Ring; side = from;
+        if (width == Width && height == tall && from == side && inset == Strip.Inset) return;
+        inset = Strip.Inset; Width = width; tall = height; Height = height + 2 * Ring; side = from;
         Fill(given);
     }
 
@@ -169,7 +200,7 @@ class Shelf : Canvas
         {
             int index = i;
             double w = i == 0 ? wide : small;
-            var card = Ui.Round(new Border
+            var card = Ui.Round(new PressBox
             {
                 Width = w + 2 * Ring, Height = tall + 2 * Ring, BorderThickness = new Thickness(4), Padding = new Thickness(Ring - 4),
                 Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = i == 0 ? Wide(Items[i], w) : Upright(Items[i], w)

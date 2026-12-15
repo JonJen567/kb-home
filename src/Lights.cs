@@ -23,9 +23,10 @@ class Lights
     public bool Match = true, Power = true, Online;
     public string Color = "", Effect = "static";
     public int Brightness = 100, Speed = 40;
-    // Keyboard, mouse and so on: id, name, on. The Hue lamps that belong to the room count as one.
-    public List<Tuple<string, string, bool>> Devices = new List<Tuple<string, string, bool>>();
-    List<string> lamps = new List<string>();
+    public int? Intensity;   // null while KB.Setup has none, as before 1.3.0
+    // Keyboard, mouse and so on, and the Hue lamps that belong to the room: together as one light, and each by itself when there are more.
+    public class Light { public string Name; public bool On; public int Brightness; public string Kind; public string[] Ids; public bool Single; public string[] Lit; }   // Lit: of several, the ones that are on
+    public List<Light> Devices = new List<Light>();
     public event Action Changed = delegate { }, Appeared = delegate { };
 
     // KB.Setup is a program of its own. Without it nothing about lights is shown, and nothing asks for it.
@@ -50,18 +51,22 @@ class Lights
             program = (string)shell.CreateShortcut(startup).TargetPath;
         }
         if (program == null || !File.Exists(program)) throw new Exception("KB.Setup was not found");
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(program) { UseShellExecute = true });
+        Ui.Start(program);
     }
 
     public Lights(string folder)
     {
         file = Path.Combine(folder, "lights.json");
         if (!File.Exists(file)) return;
-        var saved = (Map)json.DeserializeObject(File.ReadAllText(file));
-        Match = (bool)saved["match"]; before = saved["before"] as Map;
+        try
+        {
+            var saved = (Map)json.DeserializeObject(File.ReadAllText(file));
+            before = saved["before"] as Map; Match = (bool)saved["match"];
+        }
+        catch (Exception) { before = null; Match = false; }   // damaged, as after a power cut
     }
 
-    void Save() { File.WriteAllText(file, json.Serialize(new Map { { "match", Match }, { "before", before } })); }
+    void Save() { Files.Write(file, json.Serialize(new Map { { "match", Match }, { "before", before } })); }
 
     // Reads the room's state, or changes it when a patch is given.
     async Task<Map> Call(Map patch)
@@ -95,13 +100,28 @@ class Lights
             try { Ui.SetRoom((System.Windows.Media.Color)ColorConverter.ConvertFromString(first)); } catch (FormatException) { }
             Brightness = (int)state["brightness"]; Speed = (int)state["speed"];
             var own = (Map)state["devices"];
-            Devices = ((object[])all["devices"]).Cast<Map>().Select(d => Tuple.Create((string)d["id"], (string)d["name"], IsOn(own, (string)d["id"]))).ToList();
-            var hue = (Map)state["hue"];
-            lamps = hue.Keys.Where(id => { object v; return ((Map)hue[id]).TryGetValue("included", out v) && (bool)v; }).ToList();
-            if (lamps.Count > 0) Devices.Add(Tuple.Create("hue", "Hue lamps", lamps.Any(id => IsOn(hue, id))));
+            object v;
+            Intensity = state.TryGetValue("intensity", out v) && v is int ? (int)v : (int?)null;
+            var lamps = all.TryGetValue("hue", out v) && v is Map && ((Map)v).TryGetValue("lights", out v) ? v as object[] : null;
+            Devices = Read(((object[])all["devices"]).Cast<Map>(), own, (lamps ?? new object[0]).OfType<Map>(), (Map)state["hue"], Brightness);
             Changed();
             return state;
         }
+    }
+
+    // The lights with what each of them has chosen for itself. One without a brightness of its own has the room's.
+    public static List<Light> Read(IEnumerable<Map> devices, Map own, IEnumerable<Map> lamps, Map hue, int room)
+    {
+        Func<Map, string, int> bright = (lights, id) => { object light, b; return lights.TryGetValue(id, out light) && ((Map)light).TryGetValue("brightness", out b) && b is int ? (int)b : room; };
+        var all = devices.Select(d => (string)d["id"]).Zip(devices.Select(d => (string)d["name"]), (id, name) => new Light { Name = name, On = IsOn(own, id), Brightness = bright(own, id), Kind = "devices", Ids = new[] { id } }).ToList();
+        string[] used = hue.Keys.Where(id => { object v; return ((Map)hue[id]).TryGetValue("included", out v) && (bool)v; }).ToArray();
+        if (used.Length == 0) return all;
+        string[] lit = used.Where(id => IsOn(hue, id)).ToArray();
+        all.Add(new Light { Name = "Hue lamps", On = lit.Length > 0, Brightness = (int)Math.Round((lit.Length > 0 ? lit : used).Average(id => bright(hue, id))), Kind = "hue", Ids = used, Lit = lit });
+        if (used.Length > 1)
+            foreach (Map lamp in lamps.Where(l => used.Contains(l["id"] as string)).OrderBy(l => l["name"] as string, StringComparer.CurrentCultureIgnoreCase))
+                all.Add(new Light { Name = lamp["name"] as string ?? "Lamp", On = IsOn(hue, (string)lamp["id"]), Brightness = bright(hue, (string)lamp["id"]), Kind = "hue", Ids = new[] { (string)lamp["id"] }, Single = true });
+        return all;
     }
 
     static bool IsOn(Map lights, string id)
@@ -110,12 +130,20 @@ class Lights
         return !lights.TryGetValue(id, out light) || !((Map)light).TryGetValue("on", out on) || (bool)on;
     }
 
-    // Gives KB.Setup the theme and accent there are here. Everything else about how it looks stays.
+    // Gives KB.Setup the theme, accent, corners and text size there are here. Everything else about how it looks stays.
+    public static void Dress(Map view)
+    {
+        string accent = Look.Text("accent"), corners = Look.Text("corners"), size = Look.Text("size");
+        view["theme"] = Look.Theme.Name;
+        if (accent == "Automatic") view.Remove("accent"); else view["accent"] = accent == "Room lights" ? "Lights" : accent;
+        if (corners == "Round") view.Remove("corners"); else view["corners"] = corners.ToLowerInvariant();
+        if (size == "Large") view["size"] = "large"; else if (size == "Extra large") view["size"] = "larger"; else view.Remove("size");   // there is no small one there
+    }
     string worn;
     public async Task Wear(bool always)
     {
         if (!Installed || !Look.On("together")) return;
-        string theme = Look.Theme.Name, accent = Look.Text("accent"), now = theme + "|" + accent;
+        string now = Look.Theme.Name + "|" + Look.Text("accent") + "|" + Look.Text("corners") + "|" + Look.Text("size");
         if (now == worn && !always) return;
         worn = now;
         using (var web = new WebClient { Proxy = null, Encoding = Encoding.UTF8 })
@@ -125,8 +153,7 @@ class Lights
                 var all = (Map)json.DeserializeObject(await web.DownloadStringTaskAsync(App + "/api/state"));
                 object had;
                 Map view = all.TryGetValue("view", out had) && had is Map ? (Map)had : new Map();
-                view["theme"] = theme;
-                if (accent == "Automatic") view.Remove("accent"); else view["accent"] = accent == "Room lights" ? "Lights" : accent;
+                Dress(view);
                 web.Headers["Content-Type"] = "application/json"; web.Headers["Origin"] = App;
                 await web.UploadStringTaskAsync(App + "/api/view", json.Serialize(view));
             }
@@ -156,14 +183,31 @@ class Lights
     public Task SetSpeed(int percent) { return Call(One("speed", Math.Max(1, Math.Min(100, percent)))); }
     public Task SetEffect(string name) { return Call(One("effect", name)); }
 
-    public Task ToggleDevice(string id)
+    // To dark and off within so many minutes; 0 takes it back.
+    public Task FadeOut(int minutes) { return Tell("/api/fade", One("minutes", minutes)); }
+    // A timer with so many seconds left, of so many when it began; 0 takes it back.
+    public Task Count(int left, int whole) { return Tell("/api/timer", new Map { { "left", left }, { "whole", whole } }); }
+    async Task Tell(string where, Map what)
     {
-        bool on = !Devices.First(d => d.Item1 == id).Item3;
-        if (id != "hue") return Call(One("devices", One(id, One("on", on))));
-        var patch = new Map();
-        foreach (string lamp in lamps) patch[lamp] = One("on", on);
-        return Call(One("hue", patch));
+        using (var web = new WebClient { Proxy = null, Encoding = Encoding.UTF8 })
+        {
+            web.Headers["Content-Type"] = "application/json"; web.Headers["Origin"] = App;
+            await web.UploadStringTaskAsync(App + where, json.Serialize(what));
+        }
     }
+    public Task SetIntensity(int percent) { return Call(One("intensity", Math.Max(1, Math.Min(100, percent)))); }
+
+    static Map Each(Light light, Map change) { return Each(light.Kind, light.Ids, change); }
+    static Map Each(string kind, string[] ids, Map change) { return One(kind, ids.ToDictionary(id => id, id => (object)change)); }
+    public Task Toggle(Light light) { return Call(Each(light, One("on", !light.On))); }
+    // The room's own brightness lets go of it, so that it follows the room again. Dimming one that is off lights it, but of several
+    // only those change that are on, as long as there are any.
+    public static Map Dimmed(Light light, int percent, int room)
+    {
+        percent = Math.Max(1, Math.Min(100, percent));
+        return Each(light.Kind, light.Lit != null && light.Lit.Length > 0 ? light.Lit : light.Ids, new Map { { "on", true }, { "brightness", percent == room ? null : (object)percent } });
+    }
+    public Task Dim(Light light, int percent) { return Call(Dimmed(light, percent, Brightness)); }
 
     // A colour chosen by hand stops the lights from following the wallpaper.
     public async Task Pick(string hex)

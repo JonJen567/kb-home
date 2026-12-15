@@ -18,7 +18,7 @@ static class PlayerVolume
 
     static Dictionary<string, float> Empty() { return new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase); }
 
-    static WebClient Web() { return new WebClient { Proxy = null, Encoding = Encoding.UTF8 }; }
+    static WebClient Client() { return new WebClient { Proxy = null, Encoding = Encoding.UTF8 }; }
 
     static List<string> Take(string reply)
     {
@@ -38,13 +38,13 @@ static class PlayerVolume
         reading = true;
         try
         {
-            using (WebClient web = Web())
+            using (WebClient web = Client())
             {
-                string reply = await web.DownloadStringTaskAsync(Lights.App + "/api/media" + (playing ? "?playing" : ""));
+                string reply = await Web.Within(web, web.DownloadStringTaskAsync(Lights.App + "/api/media" + (playing ? "?playing" : "")));
                 if (!sending) Take(reply);
             }
         }
-        catch (WebException) { if (!sending) Levels = Empty(); }   // KB.Setup is not running
+        catch (Exception) { if (!sending) Levels = Empty(); }   // KB.Setup is not running, or the answer is not from it
         reading = false;
     }
 
@@ -62,14 +62,14 @@ static class PlayerVolume
             List<string> done;
             try
             {
-                using (WebClient web = Web())
+                using (WebClient web = Client())
                 {
                     web.Headers["Content-Type"] = "application/json";
                     web.Headers["Origin"] = Lights.App;
-                    done = Take(await web.UploadStringTaskAsync(Lights.App + "/api/media", "{\"level\":" + (int)Math.Round(now * 100) + "}"));
+                    done = Take(await Web.Within(web, web.UploadStringTaskAsync(Lights.App + "/api/media", "{\"level\":" + (int)Math.Round(now * 100) + "}")));
                 }
             }
-            catch (WebException) { done = new List<string>(); Levels = Empty(); }
+            catch (Exception) { done = new List<string>(); Levels = Empty(); }
             asked.RemoveAll(delegate(string name) { return done.Contains(name); });
             finished(now, done, asked);
         }
@@ -96,7 +96,7 @@ static class MediaVolume
     public static float Get()
     {
         float playing = -1, open = -1;
-        Each(delegate(string name, ISession session, IProgramVolume volume)
+        Each(Programs.Contains, delegate(string name, string file, ISession session, IProgramVolume volume)
         {
             int state; float level, inside;
             if (volume.GetMasterVolume(out level) != 0) return;
@@ -129,12 +129,12 @@ static class MediaVolume
     static void InWindows(float level, Predicate<string> which)
     {
         Guid none = Guid.Empty;
-        Each(delegate(string name, ISession session, IProgramVolume volume) { if (which(name)) volume.SetMasterVolume(level, ref none); });
+        Each(name => Programs.Contains(name) && which(name), delegate(string name, string file, ISession session, IProgramVolume volume) { volume.SetMasterVolume(level, ref none); });
     }
 
-    // Every sound stream of those programs, on every speaker in use. Looked up each time, because programs and
+    // Every sound stream of the programs that are wanted, on every speaker in use. Looked up each time, because programs and
     // speakers come and go, and let go of at once.
-    static void Each(Action<string, ISession, IProgramVolume> action)
+    public static void Each(Predicate<string> which, Action<string, string, ISession, IProgramVolume> action)
     {
         var used = new List<object>();
         try
@@ -161,8 +161,8 @@ static class MediaVolume
                     if (sessions.GetSession(s, out session) != 0) continue;
                     used.Add(session);
                     if (session.GetProcessId(out process) != 0 || process == 0) continue;
-                    string name = NameOf(process);
-                    if (Programs.Contains(name)) action(name, session, (IProgramVolume)session);
+                    string file = BarWindow.ProgramOf((int)process), name = Path.GetFileNameWithoutExtension(file);   // empty when it just closed, or belongs to Windows
+                    if (which(name)) action(name, file, session, (IProgramVolume)session);
                 }
             }
         }
@@ -170,24 +170,6 @@ static class MediaVolume
         catch (InvalidCastException) { }
         finally { for (int i = used.Count - 1; i >= 0; i--) Marshal.ReleaseComObject(used[i]); }
     }
-
-    // Asks Windows directly: .NET's Process class goes through every running program to find one name.
-    static string NameOf(uint id)
-    {
-        IntPtr process = OpenProcess(0x1000, false, id);
-        if (process == IntPtr.Zero) return "";   // it just closed, or belongs to Windows
-        try
-        {
-            int size = 512;
-            var file = new StringBuilder(size);
-            return QueryFullProcessImageName(process, 0, file, ref size) ? Path.GetFileNameWithoutExtension(file.ToString()) : "";
-        }
-        finally { CloseHandle(process); }
-    }
-
-    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
 
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator { }
 
@@ -208,7 +190,7 @@ static class MediaVolume
     interface ISessions { [PreserveSig] int GetCount(out int count); [PreserveSig] int GetSession(int index, out ISession session); }
 
     [ComImport, Guid("BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface ISession
+    public interface ISession
     {
         [PreserveSig] int GetState(out int state);   // 1 = playing
         void GetDisplayName(); void SetDisplayName(); void GetIconPath(); void SetIconPath(); void GetGroupingParam(); void SetGroupingParam();
@@ -217,5 +199,9 @@ static class MediaVolume
     }
 
     [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    interface IProgramVolume { [PreserveSig] int SetMasterVolume(float level, ref Guid context); [PreserveSig] int GetMasterVolume(out float level); }
+    public interface IProgramVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, ref Guid context); [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool muted, ref Guid context); [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool muted);
+    }
 }

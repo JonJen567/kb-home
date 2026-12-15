@@ -13,6 +13,7 @@ class Spot
 {
     public string Kind;
     public int X, Y, W, H;
+    public bool Centred(int cols) { return 2 * X + W == cols; }
     public Spot Copy() { return (Spot)MemberwiseClone(); }
     public bool Hits(Spot o) { return X < o.X + o.W && o.X < X + W && Y < o.Y + o.H && o.Y < Y + H; }
 }
@@ -28,6 +29,8 @@ static class Cells
     public static void Measure(double width, double height, double wanted, out int cols, out int rows, out double scale)
     {
         cols = Math.Max(3, (int)Math.Round((width / wanted + Gap) / (Wide + Gap)));
+        // The ready-made layouts are drawn for 12. On a laptop with 10 or 11, half of them would be lost, so they get a little smaller.
+        if (cols == 10 || cols == 11) cols = 12;
         scale = Math.Min(width / Width(cols), height / High);
         rows = Math.Max(1, (int)((height / scale + Gap + 0.5) / (High + Gap)));
     }
@@ -79,28 +82,66 @@ static class Cells
         return now;
     }
 
-    // A widget goes where it is put and the ones in the way move aside. Null when they have nowhere to go.
+    // A widget goes where it is put. The ones in the way move aside, or take the place it left, or get smaller, or trade
+    // places with it: the first of these that works. Null when none does.
     public static List<Spot> Place(List<Spot> all, Spot what, Spot to, int cols, int rows)
     {
         if (!Inside(to, cols, rows)) return null;
-        List<Spot> next = all.Where(s => s != what).Select(s => s.Copy()).ToList(), inWay = next.Where(s => s.Hits(to)).ToList();
-        next = next.Except(inWay).ToList();
+        List<Spot> others = all.Where(s => s != what).ToList(), inWay = others.Where(s => s.Hits(to)).OrderByDescending(s => s.W * s.H).ToList(), still = others.Except(inWay).ToList();
+        bool moved = to.W == what.W && to.H == what.H;
+        List<Spot> over = moved ? Over(still, inWay, what, to) : null;
+        if (over != null && inWay.Count > 1) return over;   // a group stays together
+        return Aside(still, inWay, to, cols, rows, false) ?? over ?? Aside(still, inWay, to, cols, rows, true) ?? (moved ? Trade(others, inWay, what, to) : null);
+    }
+
+    static Spot At(Spot s, int x, int y, int w, int h) { Spot now = s.Copy(); now.X = x; now.Y = y; now.W = w; now.H = h; return now; }
+
+    // To the nearest free place, at their own size or the largest one that fits.
+    static List<Spot> Aside(List<Spot> still, List<Spot> inWay, Spot to, int cols, int rows, bool smaller)
+    {
+        var next = still.Select(s => s.Copy()).ToList();
         next.Add(to);
-        foreach (Spot s in inWay.OrderByDescending(s => s.W * s.H)) { if (!Settle(next, s, cols, rows)) return null; next.Add(s); }
+        foreach (Spot s in inWay)
+        {
+            WidgetKind k = smaller ? Widgets.Find(s.Kind) : null;
+            int minW = k == null ? s.W : Math.Min(k.MinW, s.W), minH = k == null ? s.H : Math.Min(k.MinH, s.H);
+            var sizes = from w in Enumerable.Range(minW, s.W - minW + 1) from h in Enumerable.Range(minH, s.H - minH + 1) orderby w * h descending, w descending select At(s, s.X, s.Y, w, h);
+            Spot now = sizes.FirstOrDefault(one => Settle(next, one, cols, rows));
+            if (now == null) return null;
+            next.Add(now);
+        }
         return next;
+    }
+
+    // What lies wholly under the new place takes the old one, in the same order.
+    static List<Spot> Over(List<Spot> still, List<Spot> inWay, Spot what, Spot to)
+    {
+        if (what.Hits(to) || inWay.Any(s => s.X < to.X || s.Y < to.Y || s.X + s.W > to.X + to.W || s.Y + s.H > to.Y + to.H)) return null;
+        return still.Select(s => s.Copy()).Concat(inWay.Select(s => At(s, s.X + what.X - to.X, s.Y + what.Y - to.Y, s.W, s.H))).Concat(new[] { to }).ToList();
+    }
+
+    // It gets the place and size of the one it covers most, and that one gets its own.
+    static List<Spot> Trade(List<Spot> others, List<Spot> inWay, Spot what, Spot to)
+    {
+        Func<Spot, int> under = s => (Math.Min(s.X + s.W, to.X + to.W) - Math.Max(s.X, to.X)) * (Math.Min(s.Y + s.H, to.Y + to.H) - Math.Max(s.Y, to.Y));
+        Func<Spot, Spot, bool> fits = (s, place) => { WidgetKind k = Widgets.Find(s.Kind); return k != null && place.W >= k.MinW && place.H >= k.MinH; };
+        Spot one = inWay.OrderByDescending(under).FirstOrDefault(s => fits(s, what) && fits(what, s));
+        if (one == null) return null;
+        return others.Where(s => s != one).Select(s => s.Copy()).Concat(new[] { At(one, what.X, what.Y, what.W, what.H), At(what, one.X, one.Y, one.W, one.H) }).ToList();
     }
 }
 
-// A surface with widgets. Each surface has its own: every extra screen, the page Widgets, and the strip on the home page.
+// A surface with widgets. Each surface has its own: every extra screen, the page Widgets, the strip on the home page, and
+// the whole home page.
 class Board : Canvas
 {
     public readonly HomeWindow Home;
     public readonly string Surface;
     // The other screens have their own widgets with each layout, so that changing the layout never throws away what was made.
     string Key { get { return KeyOf(Surface, Look.Text("screens"), Look.Text("strip")); } }
-    static string KeyOf(string surface, string screens, string strip)
+    public static string KeyOf(string surface, string screens, string strip)
     {
-        return "board." + surface + (surface.StartsWith("side") && screens != "Console" ? "@" + screens : surface == "strip" && strip != "Standard" ? "@" + strip : "");
+        return "board." + surface + (surface.StartsWith("side") && screens != "Console" ? "@" + screens : (surface == "strip" || surface == "home") && strip != "Standard" ? "@" + strip : "");
     }
     public int Cols { get { return cols; } }
     readonly List<Widget> widgets = new List<Widget>();
@@ -112,27 +153,34 @@ class Board : Canvas
     string made;   // what is shown now, or null when that has to be looked at again. An empty board is ""
     bool running;
     TrayWindow tray;
-    public event Action Edited = delegate { };
+    public event Action Edited = delegate { }, EditingChanged = delegate { };
 
     public Board(HomeWindow home, string name)
     {
         Home = home; Surface = name;
         HorizontalAlignment = HorizontalAlignment.Left; VerticalAlignment = VerticalAlignment.Top;
         Children.Add(ground); Children.Add(above);
-        timer.Tick += delegate { count++; foreach (Widget w in widgets) if (w.Every > 0 && count % w.Every == 0) w.Tick(); };
+        timer.Tick += delegate { count++; foreach (Widget w in widgets.ToArray()) if (w.Every > 0 && count % w.Every == 0) Errors.Catch(w.Tick); };
     }
 
     // Takes this much room. A wanted scale above 1 makes everything larger, for a large or distant screen.
     public void Fill(double width, double height, double wanted)
     {
-        double scale;
-        Cells.Measure(width, height, wanted, out cols, out rows, out scale);
+        double scale; int across, down;
+        Cells.Measure(width, height, wanted, out across, out down, out scale);
+        Take(across, down, scale);
+    }
+    // Exactly this many cells.
+    public void Take(int across, int down, double scale)
+    {
+        cols = across; rows = down;
         Width = Cells.Width(cols); Height = Cells.Height(rows);
         LayoutTransform = new ScaleTransform(scale, scale);
         made = null;
         Sync();
     }
     public int Rows { get { return rows; } }
+    public int Used { get { return spots.Count == 0 ? 0 : spots.Max(s => s.Y + s.H); } }   // rows from the top with something in them
     public double Scale { get { return ((ScaleTransform)LayoutTransform).ScaleX; } }
 
     // Only a board that can be seen keeps its widgets up to date.
@@ -146,7 +194,7 @@ class Board : Canvas
             if (value) { Refresh(); timer.Start(); } else timer.Stop();
         }
     }
-    public void Refresh() { foreach (Widget w in widgets) w.Tick(); }
+    public void Refresh() { foreach (Widget w in widgets) Errors.Catch(w.Tick); }
     public void Recolour() { foreach (Widget w in widgets) w.Recolour(); }
 
     static string Describe(IEnumerable<Spot> all) { return string.Join(";", all.Select(s => s.Kind + "," + s.X + "," + s.Y + "," + s.W + "," + s.H)); }
@@ -169,6 +217,7 @@ class Board : Canvas
                 var s = new Spot { Kind = (string)m["kind"], X = (int)m["x"], Y = (int)m["y"], W = (int)m["w"], H = (int)m["h"] };
                 WidgetKind k = Widgets.Find(s.Kind);
                 if (k == null || home != null && !k.Fits(home) || list.Any(x => x.Kind == s.Kind)) continue;
+                s.X = Math.Min(cols, Math.Max(0, s.X)); s.Y = Math.Min(rows, Math.Max(0, s.Y));   // one from far away would count as fitting, and nobody would see it
                 s.W = Math.Min(cols, Math.Max(k.MinW, s.W)); s.H = Math.Min(rows, Math.Max(k.MinH, s.H));
                 if (Cells.Free(list, s, cols, rows) || Cells.Settle(list, s, cols, rows)) list.Add(s);   // made on a larger screen: moved to where there is room
             }
@@ -188,7 +237,7 @@ class Board : Canvas
         foreach (Widget w in widgets.ToList())
         {
             Spot same = next.FirstOrDefault(s => s.Kind == w.Spot.Kind);
-            if (same != null && same.W == w.Spot.W && same.H == w.Spot.H) { w.Spot = same; continue; }
+            if (same != null && same.W == w.Spot.W && same.H == w.Spot.H && w.Middle == same.Centred(cols)) { w.Spot = same; continue; }
             widgets.Remove(w); ground.Children.Remove(w.Frame); w.Leave();
         }
         foreach (Spot s in next)
@@ -212,15 +261,17 @@ class Board : Canvas
 
     void Save(List<Spot> all)
     {
-        // Widgets that are not shown now, because what they need is away, keep their place.
+        // Widgets that are not shown now, because what they need is away or there is no room at the moment, keep their place.
         object[] old = Look.List(Key) ?? new object[0];
-        var hidden = old.OfType<Map>().Where(m => m.ContainsKey("kind") && m["kind"] is string && Widgets.Find((string)m["kind"]) != null && !Widgets.Find((string)m["kind"]).Fits(Home) && all.All(s => s.Kind != (string)m["kind"]));
+        var hidden = old.OfType<Map>().Where(m => m.ContainsKey("kind") && m["kind"] is string && Widgets.Find((string)m["kind"]) != null && (!Widgets.Find((string)m["kind"]).Fits(Home) || !Has((string)m["kind"])) && all.All(s => s.Kind != (string)m["kind"]));
         Look.Set(Key, all.Select(s => new Map { { "kind", s.Kind }, { "x", s.X }, { "y", s.Y }, { "w", s.W }, { "h", s.H } }).Concat(hidden).Cast<object>().ToArray());
         Sync(); Edited();
     }
 
     public bool Any { get { return spots.Count > 0; } }
     public bool Has(string kind) { return spots.Any(s => s.Kind == kind); }
+    // Whether this screen is too small for all that belongs here.
+    public bool Short { get { return Surface == "page" && Of(Home, Surface, Look.Text("screens"), Look.Text("strip"), Math.Max(cols, 12), Math.Max(rows, 5)).Count > spots.Count; } }
 
     // False when there is no room for it.
     public bool Add(string kind)
@@ -245,9 +296,10 @@ class Board : Canvas
         set
         {
             if (value == Editing) return;
-            if (!value) { TrayWindow old = tray; tray = null; above.Children.Clear(); old.Close(); return; }
+            if (!value) { TrayWindow old = tray; tray = null; above.Children.Clear(); old.Close(); EditingChanged(); return; }
             tray = new TrayWindow(this);
             tray.Closed += delegate { Editing = false; };
+            EditingChanged();
             tray.Show(); Handles();
         }
     }
@@ -276,7 +328,7 @@ class Board : Canvas
     {
         TextBlock sign = Ui.Glyph(glyph, 14);
         sign.Foreground = Ui.Dark;
-        var b = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(20), Background = Brushes.White, Cursor = Cursors.Hand, Child = sign, ToolTip = name };
+        var b = new PressBox { Width = 40, Height = 40, CornerRadius = new CornerRadius(20), Background = Brushes.White, Cursor = Cursors.Hand, Child = sign, ToolTip = name };
         System.Windows.Automation.AutomationProperties.SetName(b, name);
         return b;
     }
@@ -314,8 +366,9 @@ class Board : Canvas
             target = now;
             result = Cells.Place(spots, s, now, cols, rows);
             ghost.BorderBrush = result != null ? (Brush)Ui.Accent : Brushes.IndianRed;
-            ghost.Width = Cells.Width(now.W); ghost.Height = Cells.Height(now.H);
-            SetLeft(ghost, now.X * (Cells.Wide + Cells.Gap)); SetTop(ghost, now.Y * (Cells.High + Cells.Gap));
+            Spot end = result == null ? now : result.First(x => x.Kind == s.Kind);   // where it really ends up
+            ghost.Width = Cells.Width(end.W); ghost.Height = Cells.Height(end.H);
+            SetLeft(ghost, end.X * (Cells.Wide + Cells.Gap)); SetTop(ghost, end.Y * (Cells.High + Cells.Gap));
         };
         grip.MouseLeftButtonUp += delegate(object o, MouseButtonEventArgs e)
         {
@@ -341,9 +394,7 @@ class TrayWindow : Window
     {
         board = owner;
         Title = "Edit widgets";
-        WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
-        Width = 560; SizeToContent = SizeToContent.Height; UseLayoutRounding = true; Fonts.Wear(this); Foreground = Ui.Fore;
-        WindowStartupLocation = WindowStartupLocation.Manual;
+        Ui.Own(this); Width = 560; SizeToContent = SizeToContent.Height;
         var top = new DockPanel { Margin = new Thickness(4, 0, 0, 4), Background = Brushes.Transparent, Cursor = Cursors.SizeAll };
         Border done = Chip("", "Done", true, delegate { Close(); });
         done.Margin = new Thickness(0);
@@ -361,10 +412,16 @@ class TrayWindow : Window
         KeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape) Close(); };
         Loaded += delegate
         {
+            if (PresentationSource.FromVisual(board) == null) return;   // its window closed just now
             // In the middle of the screen the board is on.
             Point at = board.PointToScreen(new Point(board.ActualWidth / 2, board.ActualHeight / 2));
             double dpi = PresentationSource.FromVisual(this).CompositionTarget.TransformToDevice.M11;
             Left = at.X / dpi - ActualWidth / 2; Top = at.Y / dpi - ActualHeight / 2;
+            var small = Window.GetWindow(board) as PanelWindow;
+            if (small == null) return;
+            // Beside a small one, where there is room.
+            Left = small.Left >= ActualWidth + 24 ? small.Left - ActualWidth - 12 : Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth, small.Left + small.Width + 12);
+            Top = Math.Max(0, small.Top + small.Height - ActualHeight);
         };
         List();
     }
@@ -374,7 +431,7 @@ class TrayWindow : Window
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (glyph != "") { TextBlock sign = Ui.Glyph(glyph, 16); sign.Margin = new Thickness(0, 0, 10, 0); row.Children.Add(sign); }
         row.Children.Add(new TextBlock { Text = text, FontSize = 16, FontWeight = FontWeights.SemiBold });
-        var b = new Border { Height = 44, Padding = new Thickness(16, 0, 18, 0), Margin = new Thickness(4), CornerRadius = new CornerRadius(22), Background = strong ? (Brush)Ui.Fore : Ui.Fill(26), Cursor = Cursors.Hand, Child = row };
+        var b = new PressBox { Height = 44, Padding = new Thickness(16, 0, 18, 0), Margin = new Thickness(4), CornerRadius = new CornerRadius(22), Background = strong ? (Brush)Ui.Fore : Ui.Fill(26), Cursor = Cursors.Hand, Child = row };
         if (strong) System.Windows.Documents.TextElement.SetForeground(b, Ui.Ink);
         b.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; };
         return HomeWindow.Click(b, text, run);
@@ -382,11 +439,13 @@ class TrayWindow : Window
 
     void List()
     {
-        hint.Text = Hint;
+        hint.Text = board.Short ? Hint + " On a larger screen more of them fit." : Hint;
         kinds.Children.Clear();
+        if (board.Surface == "strip") kinds.Children.Add(Chip("\uE740", "Use the whole page", false, delegate { Close(); Look.Set("middle", HomeWindow.Anywhere); board.Home.EditWidgets("strip"); }));
         foreach (WidgetKind one in Widgets.All)
         {
             WidgetKind k = one;
+            if (k.Id == "ps5" && !board.Home.HasPs5) { kinds.Children.Add(Chip(k.Glyph, k.Name, false, delegate { Close(); board.Home.Menu.Open(k.Name); })); continue; }   // it has to be set up first
             if (!k.Fits(board.Home) || board.Has(k.Id)) continue;
             kinds.Children.Add(Chip(k.Glyph, k.Name, false, delegate { if (!board.Add(k.Id)) hint.Text = "There is no room for " + k.Name + ". Remove one or make one smaller."; }));
         }

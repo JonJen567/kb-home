@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows.Threading;
 
 // What Windows calls its own folders and tools on this PC, whatever language it is in, so that they are found by that name too.
@@ -28,6 +32,76 @@ static class LocalNames
         string found = Marshal.PtrToStringUni(name);
         Marshal.FreeCoTaskMem(name);
         return found.StartsWith("::") ? "" : found;
+    }
+}
+
+// Errors in places Windows or a clock calls. A clock that meets one never ticks again, and one in a call from Windows closes the program.
+static class Errors
+{
+    static readonly HashSet<string> known = new HashSet<string>();
+    public static string Folder;
+    public static Action<string> Say = delegate { };
+
+    public static void Catch(Action run) { try { run(); } catch (Exception e) { Note(e); } }
+
+    // Written down once: what fails every second would fill the disk.
+    public static void Note(Exception e)
+    {
+        if (!known.Add(e.GetType().Name + e.StackTrace)) return;
+        Write(e);
+        try { Say("An error was written to errors.log. KB.Home is still running."); } catch (Exception) { }
+    }
+    public static void Write(Exception e)
+    {
+        try { File.AppendAllText(Path.Combine(Folder, "errors.log"), DateTime.Now.ToString("s") + " " + e + "\r\n\r\n"); } catch (Exception) { }
+    }
+}
+
+static class Files
+{
+    // The folder someone chooses, or null. The home screen owns the window for it, as a small panel closes when another window
+    // comes in front, and takes with it what it owns.
+    public static string AskFolder(System.Windows.Window home, string what, string now)
+    {
+        using (var ask = new System.Windows.Forms.FolderBrowserDialog { Description = what, SelectedPath = now })
+            return ask.ShowDialog(new Owner { Handle = new System.Windows.Interop.WindowInteropHelper(home).Handle }) == System.Windows.Forms.DialogResult.OK ? ask.SelectedPath : null;
+    }
+    class Owner : System.Windows.Forms.IWin32Window { public IntPtr Handle { get; set; } }
+
+    // Written beside the old one first, so that a power cut never leaves half a file. The old one can be kept under another name.
+    public static void Write(string file, string text, string old = null)
+    {
+        string fresh = file + ".new";
+        File.WriteAllText(fresh, text, new UTF8Encoding(false));
+        if (File.Exists(file)) File.Replace(fresh, file, old); else File.Move(fresh, file);
+    }
+
+    // What a program calls itself, such as "Google Chrome". Also asked for beside the window's own work.
+    static readonly Dictionary<string, string> names = new Dictionary<string, string>();
+    public static string NameOf(string program)
+    {
+        if (string.IsNullOrEmpty(program)) return "";
+        string name;
+        lock (names) if (names.TryGetValue(program, out name)) return name;
+        try { name = System.Diagnostics.FileVersionInfo.GetVersionInfo(program).FileDescription; } catch (Exception) { name = null; }   // no rights to read it
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 40) name = Path.GetFileNameWithoutExtension(program);
+        lock (names) names[program] = name.Trim();
+        return name.Trim();
+    }
+}
+
+static class Web
+{
+    // The answer, or an error when none has come after so many seconds. By itself a WebClient waits for ever.
+    public static async Task<T> Within<T>(WebClient web, Task<T> answer, double seconds = 20)
+    {
+        if (await Task.WhenAny(answer, Task.Delay(TimeSpan.FromSeconds(seconds))) != answer)
+        {
+            Task seen = answer.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);   // looked at, so that it is not reported later
+            web.CancelAsync();
+            throw new WebException("There was no answer", WebExceptionStatus.Timeout);
+        }
+        return await answer;
     }
 }
 
@@ -96,8 +170,10 @@ static class Rest
     public static readonly int[] AwakeSteps = { 0, 60, 120, 240, 480, -1 }, SleepSteps = { 0, 15, 30, 45, 60, 90, 120, 180 };   // minutes; -1 is until it is switched off
     public static int Awake, Sleep;
     static DateTime awakeUntil, sleepAt;
-    static bool told;
+    static bool told, fading;
     static DispatcherTimer timer;
+    public static Func<bool> Dims = () => false;             // whether the room's lights fade out before the PC sleeps
+    public static Action<int> Fade = delegate { };           // over so many minutes; 0 takes it back
     public static Action<string> Say = delegate { };
     public static Action Off = delegate { Native.SetSuspendState(false, false, false); };
     public static Func<DateTime> Now = () => DateTime.UtcNow;
@@ -112,7 +188,7 @@ static class Rest
         SetThreadExecutionState(minutes == 0 ? 0x80000000u : 0x80000000u | 1 | 2);   // the PC and the screen
         Watch();
     }
-    public static void SleepIn(int minutes) { Sleep = minutes; sleepAt = Now().AddMinutes(minutes); told = false; Watch(); }
+    public static void SleepIn(int minutes) { if (fading) { fading = false; Fade(0); } Sleep = minutes; sleepAt = Now().AddMinutes(minutes); told = false; Watch(); }
 
     static void Watch()
     {
@@ -126,8 +202,10 @@ static class Rest
         if (Sleep <= 0) return;
         double left = (sleepAt - Now()).TotalSeconds;
         // Woken up long after it should have slept: then it has done so already.
+        if (left <= 0) fading = false;   // the lights are out, and stay so
         if (left < -60) { SleepIn(0); return; }
         if (left <= 0) { SleepIn(0); StayAwake(0); Off(); return; }
-        if (left <= 60 && !told) { told = true; Say("The PC goes to sleep in a minute. Ctrl+Alt+M, then Power, to stop it."); }
+        if (left <= 600 && left >= 60 && !fading && Dims()) { fading = true; Fade((int)(left / 60)); }   // out just before it sleeps, as lamps keep what they had then
+        if (left <= 60 && !told) { told = true; Say("The PC goes to sleep in a minute. " + HomeWindow.MenuKey + ", then Power, to stop it."); }
     }
 }

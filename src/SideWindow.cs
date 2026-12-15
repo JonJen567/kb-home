@@ -19,6 +19,7 @@ class DesktopWindow : Window
     protected Grid Frame;        // around the root, when that is drawn smaller to fit a low screen
     protected double Fit = 1;
     protected readonly Rectangle Shade = new Rectangle { IsHitTestVisible = false };
+    readonly Rectangle veil = new Rectangle { Fill = new SolidColorBrush(Color.FromArgb(165, 0, 0, 0)), IsHitTestVisible = false, Visibility = Visibility.Collapsed };   // over other programs, while lifted
     protected readonly Rectangle Wash = new Rectangle { Fill = Ui.Wash, IsHitTestVisible = false };   // the theme's colour over the wallpaper
 
     protected DesktopWindow(Rect area)
@@ -44,6 +45,9 @@ class DesktopWindow : Window
         shade.GradientStops.Add(new GradientStop(Color.FromArgb(185, 0, 0, 0), 1));
         Shade.Fill = shade;
         root.Children.Add(Shade);
+        root.Children.Add(veil);
+        if (Lifted) veil.Visibility = Visibility.Visible;
+        root.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { if (Lifted && (e.OriginalSource == root || e.OriginalSource is Rectangle && root.Children.Contains((Rectangle)e.OriginalSource))) Lower(); };   // on nothing, or the light behind it all
         return root;
     }
 
@@ -92,7 +96,7 @@ class DesktopWindow : Window
     protected void Every(double seconds, Action run)
     {
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(seconds) };
-        timer.Tick += delegate { run(); };
+        timer.Tick += delegate { Errors.Catch(run); };
         Closed += delegate { timer.Stop(); };
         timer.Start();
     }
@@ -104,22 +108,35 @@ class DesktopWindow : Window
         Handle = helper.Handle;
         // Owned by the desktop, so "Show desktop" does not hide it.
         Desktop = helper.Owner = Native.FindWindow("Progman", null);
+        all.Add(Handle); Closed += delegate { all.Remove(Handle); };
         HwndSource source = HwndSource.FromHwnd(Handle);
         source.AddHook(Hook);
         source.CompositionTarget.BackgroundColor = Colors.Transparent;
-        var all = new Native.RECT { left = -1, top = -1, right = -1, bottom = -1 };
-        Native.DwmExtendFrameIntoClientArea(Handle, ref all);
+        var whole = new Native.RECT { left = -1, top = -1, right = -1, bottom = -1 };
+        Native.DwmExtendFrameIntoClientArea(Handle, ref whole);
         int square = 1, none = unchecked((int)0xFFFFFFFE);
         Native.DwmSetWindowAttribute(Handle, 33, ref square, 4);   // square corners
         Native.DwmSetWindowAttribute(Handle, 34, ref none, 4);     // no border line
     }
 
+    // ---- Lifted: over all other windows for a moment, to look at the widgets without putting anything away. ----
+
+    public static bool Lifted;
+    protected static Action Lower = delegate { };
+    static readonly HashSet<IntPtr> all = new HashSet<IntPtr>();
+
+    protected void Place()
+    {
+        veil.Visibility = Lifted ? Visibility.Visible : Visibility.Collapsed;
+        Native.SetWindowPos(Handle, Lifted ? BarWindow.Roof(all) : new IntPtr(1), 0, 0, 0, 0, 0x13);   // only the order. 1: the bottom, where it also stops being "always on top"
+    }
+
     static IntPtr Hook(IntPtr hwnd, int msg, IntPtr w, IntPtr l, ref bool handled)
     {
-        if (msg == 0x0046)   // WM_WINDOWPOSCHANGING: stay behind every other window
+        if (msg == 0x0046)   // WM_WINDOWPOSCHANGING: stay behind every other window, or above them while lifted
         {
             var pos = (Native.WINDOWPOS)Marshal.PtrToStructure(l, typeof(Native.WINDOWPOS));
-            pos.after = new IntPtr(1); pos.flags &= ~4u;
+            pos.after = Lifted ? BarWindow.Roof(all) : new IntPtr(1); pos.flags &= ~4u;
             Marshal.StructureToPtr(pos, l, false);
         }
         return IntPtr.Zero;
@@ -134,10 +151,11 @@ class Level : Grid
     double level;
     DateTime sent;
     public bool Dragging;
+    readonly Action<double> change;
 
     public Level(double width, Action<double> set)
     {
-        thin = set == null;
+        thin = set == null; change = set;
         double tall = thin ? 8 : 26;
         var round = new CornerRadius(thin ? 4 : 9);
         Width = width; Height = thin ? 34 : 40; Background = Brushes.Transparent;
@@ -160,6 +178,9 @@ class Level : Grid
         LostMouseCapture += delegate { Dragging = false; };
     }
 
+    // A little more or less, with the arrows.
+    public void Step(double by) { if (change == null || !IsEnabled) return; Value = level + by; change(level); }
+
     // Takes the room's colour.
     public void Colour()
     {
@@ -167,8 +188,12 @@ class Level : Grid
         fill.Background = thin ? (Brush)Ui.Accent : new LinearGradientBrush(Color.FromArgb(90, c.R, c.G, c.B), c, 0);
     }
 
+    public bool Fixed { get { return change == null; } }
+    protected override System.Windows.Automation.Peers.AutomationPeer OnCreateAutomationPeer() { return new LevelTold(this); }
+
     public double Value
     {
+        get { return level; }
         set
         {
             level = Math.Max(0, Math.Min(1, value));
@@ -243,10 +268,13 @@ class SideWindow : DesktopWindow
         HomeWindow.AddItem(click, "Open menu", delegate { home.OpenMenu(); });
         ContextMenu = click;
 
+        KeyDown += delegate(object s, KeyEventArgs e) { if (Lifted && e.Key == Key.Escape && !(e.OriginalSource is TextBox)) { Lower(); e.Handled = true; } };
         lights.Changed += Shine;
         Closed += delegate { lights.Changed -= Shine; Board.Close(); };
         Shine();
     }
+
+    public void Raise() { Place(); }
 
     // Where the widgets of an extra screen are kept, counted from 0.
     public static string Surface(int number) { return number == 0 ? "side" : "side" + (number + 1); }
@@ -254,9 +282,12 @@ class SideWindow : DesktopWindow
     // A screen of 1920 x 1080 gets 12 by 5 cells at their own size. Others get as many as fit.
     void PlaceBoard(Rect area)
     {
-        double wanted = Math.Max(0.8, Math.Min(area.Width / 1920, area.Height / 1080)) * Look.Size, edge = Math.Min(80, area.Width * 0.042);
-        Board.Fill(area.Width - 2 * edge, area.Height - 100, wanted);
-        Board.Margin = new Thickness(edge, (area.Height - Board.Height * Board.Scale) * 0.35, 0, 0);
+        double wanted = Math.Max(0.8, Math.Min(area.Width / 1920, area.Height / 1080)) * Look.Size, edge = Math.Min(80, area.Width * 0.042), bar = home.Bar.Aside;
+        double left = BarWindow.Edge == 0 ? Math.Max(edge, bar + 14) : edge, right = BarWindow.Edge == 2 ? Math.Max(edge, bar + 14) : edge;
+        Board.Fill(area.Width - left - right, area.Height - 100, wanted);
+        // A little above the middle, and clear of the bar when there is one on this screen.
+        double rest = area.Height - Board.Height * Board.Scale, high = rest * 0.35;
+        Board.Margin = new Thickness(left, BarWindow.Edge == 3 ? Math.Max(0, Math.Min(high, rest - bar)) : BarWindow.OnTop ? Math.Max(bar, high) : high, 0, 0);
     }
     public void Arrange() { PlaceBoard(Area); Shine(); }
     public void Move(Rect area) { bool same = area.Size == Area.Size; Cover(area); if (!same) PlaceBoard(area); }
@@ -363,9 +394,11 @@ class Load
     static Load last;
     static DateTime read;
 
-    public static bool HasGpu { get { Read(); return !noGpu; } }
+    // A card from NVIDIA is asked through NVIDIA's own file, which takes a hundredth of the time. Any other one through Windows.
+    // Measured on one card on 2026-12-15: both ways gave the same degrees, and 20.7 against 20 to 23 percent while it worked.
+    public static bool HasGpu { get { Read(); return !others || Cards.Any; } }
     static IntPtr gpu;
-    static bool noGpu;
+    static bool others;
 
     public static Load Read()
     {
@@ -382,15 +415,20 @@ class Load
         var memory = new MemoryStatus();
         if (GlobalMemoryStatusEx(memory)) { now.Memory = memory.percent; now.TotalGb = memory.a / 1073741824.0; }
 
-        if (noGpu) return now;
+        if (!others) AskNvidia(now);
+        if (others) Cards.Read(out now.Gpu, out now.GpuHeat);
+        return now;
+    }
+
+    static void AskNvidia(Load now)
+    {
         try
         {
-            if (gpu == IntPtr.Zero && (nvmlInit_v2() != 0 || nvmlDeviceGetHandleByIndex_v2(0, out gpu) != 0)) { noGpu = true; return now; }
+            if (gpu == IntPtr.Zero && (nvmlInit_v2() != 0 || nvmlDeviceGetHandleByIndex_v2(0, out gpu) != 0)) { others = true; return; }
             ulong rates;
             if (nvmlDeviceGetUtilizationRates(gpu, out rates) == 0) now.Gpu = (uint)rates;
             nvmlDeviceGetTemperature(gpu, 0, out now.GpuHeat);
         }
-        catch (DllNotFoundException) { noGpu = true; }   // not an NVIDIA card
-        return now;
+        catch (DllNotFoundException) { others = true; }
     }
 }
