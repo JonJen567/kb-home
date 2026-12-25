@@ -147,7 +147,7 @@ class MenuWindow : Window
         add("Apps", "\uE71D", AppOptions);
         add("System", "\uE770", SystemOptions);
         add("Power", "\uE7E8", PowerOptions);
-        add("Help", "\uE897", delegate { var all = HelpOptions(); foreach (Option o in all) o.Name = o.Name.Replace("Ctrl+Alt+M", HomeWindow.MenuKey); return all; });
+        add("Help", "\uE897", delegate { var all = HelpOptions(); foreach (Option o in all) o.Name = Unbroken(o.Name.Replace("Ctrl+Alt+M", HomeWindow.MenuKey)); return all; });
     }
 
     // Worked out each time: the main screen changes when its monitor shows the console.
@@ -667,10 +667,14 @@ class MenuWindow : Window
         Update();
     }
 
+    // Keys like Ctrl+F stay on one line.
+    static string Unbroken(string text) { return System.Text.RegularExpressions.Regex.Replace(text, @"(?<=\w)\+(?=\w)", "\u2060+\u2060"); }
+
     // What people ask about. The first line is the question, the others the answer, each short enough for one row or two.
     static readonly string[][] Topics =
     {
-        new[] { "How do I get back to the home screen?", "Press the Home button on the bar, or minimise what is in front.", "Ctrl+Alt+M opens this menu from anywhere. On a controller it is Options or Menu. Windows+Ctrl+W shows the home screen and the widgets over what is open, and puts them back." },
+        new[] { "How do I get back to the home screen?", "Press the Home button on the bar, or minimise what is in front.", "Ctrl+Alt+M opens this menu from anywhere. On a controller it is Options or Menu. Windows+Ctrl+W lifts the home screen and widgets over what is open, and back." },
+        new[] { "Which keys can I use?", "On the home screen, start typing to find an app or a file. On the games page, start typing to go to a game.", "Ctrl+G shows the games, Ctrl+W the next wallpaper and Ctrl+M this menu. On a game, Ctrl+F makes it a favourite, Ctrl+H hides it and Ctrl+R picks another one for you." },
         new[] { "My game is not in the list", "Games from Steam, Epic, EA, Ubisoft, GOG, Riot and Xbox are found by themselves. Just installed one? Choose System here, then Look for new games and apps. Any other game: choose Apps, then Add a game.", "Is it under Hidden? Change the list with the shoulder buttons, and press the button that hides once more." },
         new[] { "How do I change the widgets?", "Choose Widgets here, then the screen you want to change.", "Drag a widget to move it, drag its corner to change its size, and take it away with the cross. Back to the standard undoes it all." },
         new[] { "Where did Windows' taskbar go?", "KB.Home's own bar stands in its place. Turn that off under Bar, and Windows' taskbar is back at once." },
@@ -884,6 +888,7 @@ class MenuWindow : Window
             Choose("Buttons at the bottom", "buttons"),
             Choose("Music at the bottom", "music"),
             Choose("Home and Games at the top", "tabs"),
+            Toggle("Count how long I play", () => PlayTime.On, on => PlayTime.On = on),
             new Option { Name = "Show it over your open windows", Value = () => "Windows+Ctrl+W", Run = delegate { Hide(); home.Lift(true); } },
             Choose("Widgets on the main screen", "strip", Look.Text("middle") == HomeWindow.Anywhere ? Look.Strips.Concat(Look.Pages).ToArray() : Look.Strips)
         };
@@ -1130,6 +1135,7 @@ class MenuWindow : Window
             Under("For a while", new Option { Name = "Go to sleep", Value = () => Rest.SleepText, Change = step => Rest.SleepIn(Beside(Rest.SleepSteps, Rest.Sleep, step)) }),
             new Option { Name = "Keep the PC awake", Value = () => Rest.AwakeText, Change = step => Rest.StayAwake(Beside(Rest.AwakeSteps, Rest.Awake, step)) }
         };
+        if (Directory.Exists(Steam.Folder())) list.Insert(5, new Option { Name = "Sleep when Steam is done downloading", Value = () => Rest.DownloadsText, On = () => Rest.AfterDownloads, Change = delegate { Rest.AfterDownloads = !Rest.AfterDownloads; } });
         if (home.Lights.Installed) list.Insert(5, Toggle("Lights fade out before it sleeps", () => Look.On("sleepLights"), on => Look.Set("sleepLights", on)));
         return list;
     }

@@ -38,6 +38,16 @@ class Reach
             double far = gap + aside + ahead * 0.05;
             if (far < least) { least = far; best = i; }
         }
+        if (best >= 0 || x == 0) return best;
+        // Nobody else in the row: the nearest one on that side, higher or lower. Otherwise nobody would come to a widget
+        // that stands by itself in a corner.
+        for (int i = 0; i < all.Count; i++)
+        {
+            Rect r = all[i];
+            if (x > 0 ? r.Left < from.Right : r.Right > from.Left) continue;
+            double far = Apart(r.Left, r.Right, from.Left, from.Right) + Apart(r.Top, r.Bottom, from.Top, from.Bottom) * 2;
+            if (far < least) { least = far; best = i; }
+        }
         return best;
     }
     static Point Middle(Rect r) { return new Point(r.X + r.Width / 2, r.Y + r.Height / 2); }

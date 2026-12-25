@@ -12,7 +12,7 @@ static class Copies
 {
     const int Way = 1;   // how a copy is written. A later way gets a higher number
     const string Marks = "game-marks.txt";
-    static readonly string[] Lists = { "apps.txt", "games.txt", Marks };
+    static readonly string[] Lists = { "apps.txt", "games.txt", Marks, "play-time.txt" };
 
     // This person's Downloads folder, wherever they have moved it.
     public static string Downloads()
@@ -89,6 +89,7 @@ static class Copies
             without += lines.Length - good.Length;
             Files.Write(Path.Combine(folder, list), string.Join("\r\n", good) + "\r\n");
         }
+        PlayTime.Forget();
         var looks = copy.TryGetValue("looks", out v) ? v as Map : null;
         foreach (var one in looks ?? new Map()) if (one.Value is Map && !Look.Keep(one.Key, (Map)one.Value)) without++;
         var look = new Map((Map)copy["look"]);

@@ -219,26 +219,82 @@ static class Rest
     public static void StayAwake(int minutes)
     {
         Awake = minutes; awakeUntil = Now().AddMinutes(minutes);
-        SetThreadExecutionState(minutes == 0 ? 0x80000000u : 0x80000000u | 1 | 2);   // the PC and the screen
+        Hold();
         Watch();
     }
-    public static void SleepIn(int minutes) { if (fading) { fading = false; Fade(0); } Sleep = minutes; sleepAt = Now().AddMinutes(minutes); told = false; Watch(); }
+    // The PC and the screen, or only the PC while something is being downloaded.
+    static void Hold() { SetThreadExecutionState(0x80000000u | (Awake != 0 ? 1u | 2u : 0) | (loads != null && loads.Active ? 1u : 0)); }
+    public static void SleepIn(int minutes) { if (fading) { fading = false; Fade(0); } Sleep = minutes; sleepAt = Now().AddMinutes(minutes); told = ours = false; Watch(); }
+
+    // ---- To sleep when Steam is done downloading ----
+
+    static Downloads loads;       // only while this is chosen
+    static bool ours, asking;     // the PC is about to sleep because of this, and an answer is on its way
+    static DateTime asked, busy, here;   // when it was asked last, when something was last on its way, and when somebody was last here
+    public static Func<bool> Somebody = Downloads.Somebody;
+    public static Action<Action<List<Downloads.Game>, bool>> Ask = async answer =>
+    {
+        List<Downloads.Game> games = null; bool running = false;
+        try { games = await Task.Run(() => { running = Downloads.Running(); return Downloads.Read(Steam.Libraries(), Downloads.Updating); }); }
+        catch (Exception) { }   // the next one is twenty seconds away
+        answer(games, running);
+    };
+
+    public static bool AfterDownloads
+    {
+        get { return loads != null; }
+        set
+        {
+            if (value == AfterDownloads) return;
+            if (ours) SleepIn(0);
+            loads = value ? new Downloads() : null;
+            asked = DateTime.MinValue; asking = false; busy = here = Now();
+            Hold(); Watch();
+            if (value) Look();
+        }
+    }
+    public static string DownloadsText { get { return loads == null ? "Off" : ours ? "Done, sleeps in " + Left(sleepAt) : loads.Text; } }
+
+    // Three quiet minutes, as the next one in the line takes a moment to begin, and five without anybody here. Then it is said, and
+    // there are five more in which a touch of the mouse stops it.
+    static void Follow()
+    {
+        Downloads mine = loads;
+        DateTime now = Now();
+        if (Somebody()) here = now;
+        if (!asking && (now - asked).TotalSeconds >= 20)
+        {
+            asking = true; asked = now;
+            Ask((games, running) =>
+            {
+                if (loads != mine) return;   // switched off meanwhile
+                asking = false;
+                if (games != null) { mine.Take(games, running); Hold(); }
+            });
+        }
+        if (!mine.Done) busy = now;
+        if (ours) { if (here == now || busy == now) SleepIn(0); return; }
+        if (Sleep > 0 || (now - busy).TotalMinutes < 3 || (now - here).TotalMinutes < 5) return;
+        SleepIn(5); ours = true;
+        Say("The downloads are done. The PC goes to sleep in five minutes. Move the mouse to stop it.");
+    }
 
     static void Watch()
     {
         if (timer == null) { timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) }; timer.Tick += delegate { Look(); }; }
-        timer.IsEnabled = Awake > 0 || Sleep > 0;
+        timer.IsEnabled = Awake > 0 || Sleep > 0 || loads != null;
     }
 
     public static void Look()
     {
         if (Awake > 0 && Now() >= awakeUntil) StayAwake(0);
+        if (loads != null) Follow();
         if (Sleep <= 0) return;
         double left = (sleepAt - Now()).TotalSeconds;
         // Woken up long after it should have slept: then it has done so already.
         if (left <= 0) fading = false;   // the lights are out, and stay so
         if (left < -60) { SleepIn(0); return; }
-        if (left <= 0) { SleepIn(0); StayAwake(0); Off(); return; }
+        if (left <= 0) { SleepIn(0); StayAwake(0); AfterDownloads = false; Off(); return; }
         if (left <= 600 && left >= 60 && !fading && Dims()) { fading = true; Fade((int)(left / 60)); }   // out just before it sleeps, as lamps keep what they had then
         if (left <= 60 && !told) { told = true; Say("The PC goes to sleep in a minute. " + HomeWindow.MenuKey + ", then Power, to stop it."); }
     }

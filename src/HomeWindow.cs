@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -34,6 +35,7 @@ class Item
     public string CoverFile, Folder, Program;
     public DateTime Played;
     public int Minutes;              // played in total
+    public bool Timed;               // the shop it is from keeps that number itself
 }
 
 // A row of tiles from the left, where the selected one is bigger. Moves along when it is wider than the screen.
@@ -680,7 +682,7 @@ class HomeWindow : DesktopWindow
     {
         if (bar) return new[] { new[] { "\u2715", "Choose" }, new[] { "\u25CB", "Back" }, new[] { "\u2261", "Menu" } };
         if (cards) return new[] { new[] { "\u2715", "Open" }, new[] { "\u25CB", "Back" } };
-        if (games) return new[] { new[] { "\u2715", "Play" }, new[] { "\u25B3", "Favourite" }, new[] { "\u25A1", "Hide" }, new[] { "\u21C6", "L1 R1 Lists" }, new[] { "\u25CB", "Back" } };
+        if (games) return new[] { new[] { "\u2715", "Play" }, new[] { "\u25B3", "Favourite" }, new[] { "\u25A1", "Hide" }, new[] { "\u21C6", "L1 R1 Lists" }, new[] { "R3", "Pick one" }, new[] { "\u25CB", "Back" } };
         if (widgets) return new[] { new[] { "\u2715", "Choose" }, new[] { "\u25CB", "Back" }, new[] { "\u2261", "Menu" } };
         return new[] { new[] { "\u2715", "Open" }, new[] { "\u25B3", "Wallpaper" }, new[] { "\u25A1", "Play or pause" }, new[] { "\u2261", "Menu" } };
     }
@@ -973,6 +975,14 @@ class HomeWindow : DesktopWindow
             List<Item> others = Shops.Games();
             Played.Update(others);
             all.AddRange(others);
+            // One that was put in the list by hand and is in Steam too has Steam's time.
+            foreach (Item steam in all.Where(g => g.Timed).ToList())
+                foreach (Item same in all.Where(g => !g.Timed && Played.Plain(g.Label) == Played.Plain(steam.Label)))
+                {
+                    same.Timed = true; same.Minutes = steam.Minutes;
+                    if (steam.Played > same.Played) same.Played = steam.Played;
+                }
+            PlayTime.Fill(dir, all);
             // The same game can be in the list by hand and in a shop.
             var names = new HashSet<string>();
             all = all.Where(g => names.Add(Played.Plain(g.Label))).ToList();
@@ -1042,6 +1052,14 @@ class HomeWindow : DesktopWindow
             one.MouseLeftButtonUp += delegate { ChooseList(which); };
             listNames.Children.Add(one);
         }
+        if (list.Count > 1)
+        {
+            TextBlock sign = Ui.Glyph("\uE8B1", 15), words = new TextBlock { Text = "Pick for me", FontSize = 17, Foreground = Ui.Soft, Margin = new Thickness(8, 0, 0, 0) };
+            sign.Foreground = Ui.Soft; sign.VerticalAlignment = VerticalAlignment.Center;
+            var pick = new PressBox { Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { sign, words } }, Margin = new Thickness(0, 0, 22, 0), Padding = new Thickness(18, 0, 0, 7), Cursor = Cursors.Hand,
+                Background = Brushes.Transparent, BorderBrush = Ui.Edge, BorderThickness = new Thickness(1, 0, 0, 0) };
+            listNames.Children.Add(Click(pick, "Pick a game for me (Ctrl+R)", PickGame));
+        }
         FillShelf();
         shown = null;
         Present();
@@ -1052,6 +1070,30 @@ class HomeWindow : DesktopWindow
         gameList = (list + GameLists.Length) % GameLists.Length;
         Sounds.Play("move");
         ShowList(false);
+    }
+
+    readonly List<string> picked = new List<string>();
+    static readonly Random dice = new Random();
+
+    // Marks one of the list. It is only started when somebody says yes to it, as with any other.
+    void PickGame()
+    {
+        int at = Pick(games.Items.Select(g => g.Label).ToList(), games.Selected, picked, dice);
+        if (at < 0) return;
+        Sounds.Play("move");
+        if (zone != Zone.Row) Go(Zone.Row);
+        games.Select(at, true);
+    }
+
+    // Any of them, but not the one that is marked, and none again before all the others had their turn. -1 when there is no other.
+    static int Pick(IList<string> names, int now, List<string> had, Random dice)
+    {
+        List<int> others = Enumerable.Range(0, names.Count).Where(i => i != now).ToList(), left = others.Where(i => !had.Contains(names[i])).ToList();
+        if (others.Count == 0) return -1;
+        if (left.Count == 0) { had.Clear(); left = others; }
+        int at = left[dice.Next(left.Count)];
+        had.Add(names[at]);
+        return at;
     }
 
     void MarkGame(bool favourite)
@@ -1080,7 +1122,7 @@ class HomeWindow : DesktopWindow
     string EmptyHint()
     {
         if (allGames.Count == 0) return "Add one in the menu, under Apps.";
-        return gameList == 1 ? "Press \u25B3 or F on a game to add it." : "";
+        return gameList == 1 ? "Press \u25B3 or Ctrl+F on a game to add it." : "";
     }
 
     // The games played last, newest first.
@@ -1441,25 +1483,93 @@ class HomeWindow : DesktopWindow
     void OnKey(object sender, KeyEventArgs e)
     {
         if (e.OriginalSource is TextBox) { if (e.Key == Key.Escape) Focus(); return; }   // someone is writing in a widget
+        held = e.IsRepeat;
         if (e.Key == Key.Right) MoveX(1);
         else if (e.Key == Key.Left) MoveX(-1);
         else if (e.Key == Key.Down) MoveY(1);
         else if (e.Key == Key.Up) MoveY(-1);
         else if (e.IsRepeat) return;
+        else if (e.Key == Key.Space && Writing) FindGame(" ");
+        else if (e.Key == Key.Back && Writing) { written = written.Substring(0, written.Length - 1); wrote = DateTime.UtcNow; }
         else if (e.Key == Key.Enter || e.Key == Key.Space) Confirm();
         else if (e.Key == Key.Escape || e.Key == Key.Back) Back();
-        else if (e.Key == Key.W) NextWallpaper();
-        else if (e.Key == Key.G) Show(View.Games);
         else if (view == View.Games && (e.Key == Key.PageUp || e.Key == Key.PageDown)) ChooseList(gameList + (e.Key == Key.PageDown ? 1 : -1));
-        else if (view == View.Games && zone == Zone.Row && (e.Key == Key.F || e.Key == Key.H)) MarkGame(e.Key == Key.F);
-        else if (e.Key == Key.M) OpenMenu();
-        else return;
+        else if (e.KeyboardDevice.Modifiers != ModifierKeys.Control || !WithCtrl(e.Key)) return;
         e.Handled = true;
+    }
+
+    // Letters by themselves look for something, so what they did before is on Ctrl.
+    bool WithCtrl(Key key)
+    {
+        if (key == Key.W) NextWallpaper();
+        else if (key == Key.G) Show(View.Games);
+        else if (key == Key.M) OpenMenu();
+        else if (view == View.Games && zone == Zone.Row && (key == Key.F || key == Key.H)) MarkGame(key == Key.F);
+        else if (view == View.Games && key == Key.R) PickGame();
+        else return false;
+        return true;
+    }
+
+    // ---- Just start typing: the app menu searches for it, and on the games page the mark goes to the game ----
+
+    bool held;               // the last key was held down, perhaps since a game that just closed
+    string written = "";
+    DateTime wrote;
+    bool Writing { get { return view == View.Games && written != "" && (DateTime.UtcNow - wrote).TotalSeconds < 1.2; } }
+
+    protected override void OnTextInput(TextCompositionEventArgs e)
+    {
+        base.OnTextInput(e);
+        if (e.Handled || held || e.OriginalSource is TextBox || Keyboard.IsKeyDown(Key.LWin) || Keyboard.IsKeyDown(Key.RWin)) return;
+        e.Handled = Typed(e.Text);
+    }
+
+    bool Typed(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || char.IsControl(text[0])) return false;
+        if (view == View.Games) FindGame(text); else appMenu.Write(text);
+        return true;
+    }
+
+    void FindGame(string text)
+    {
+        written = Writing ? written + text : text;
+        wrote = DateTime.UtcNow;
+        int at = Meant(games.Items.Select(g => g.Label).ToList(), written, games.Selected);
+        if (at < 0) { if (games.Items.Count > 0) Say("No game here begins with \u201C" + written.Trim() + "\u201D"); return; }
+        if (zone != Zone.Row) Go(Zone.Row);
+        if (at == games.Selected) return;
+        Sounds.Play("move");
+        games.Select(at, true);
+    }
+
+    // Which name was meant: one that begins with what is written, or else has a word that does. -1 for none.
+    // One letter goes on to the next name each time, and more letters stay on a name that still fits.
+    static int Meant(IList<string> names, string written, int now)
+    {
+        string w = written.Trim();
+        if (!w.Any(char.IsLetterOrDigit)) return -1;
+        CompareInfo by = CultureInfo.InvariantCulture.CompareInfo;
+        const CompareOptions Loosely = CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreSymbols;
+        Func<string, int, int> look = delegate(string what, int from)
+        {
+            foreach (bool words in new[] { false, true })
+                for (int i = 0; i < names.Count; i++)
+                {
+                    int at = (from + i) % names.Count;
+                    string name = names[at] ?? "";
+                    for (int c = 0; c < name.Length; c++)
+                        if (char.IsLetterOrDigit(name[c]) && (c == 0 || words && !char.IsLetterOrDigit(name[c - 1])) && by.IsPrefix(name.Substring(c), what, Loosely)) return at;
+                }
+            return -1;
+        };
+        int found = look(w, Math.Max(0, now + (w.Length == 1 ? 1 : 0)));
+        return found < 0 && w.All(c => c == w[0]) ? look(w.Substring(0, 1), Math.Max(0, now + 1)) : found;
     }
 
     void OnPad(PadInput p)
     {
-        if (p.X != 0 || p.Y != 0 || p.Confirm || p.Back || p.Menu || p.Wallpaper || p.Play || p.Previous || p.Next) { padUsed = DateTime.UtcNow; ShowHints(); }
+        if (p.X != 0 || p.Y != 0 || p.Confirm || p.Back || p.Menu || p.Wallpaper || p.Play || p.Previous || p.Next || p.Pick) { padUsed = DateTime.UtcNow; ShowHints(); }
         if (p.X != 0) MoveX(p.X);
         if (p.Y != 0) MoveY(p.Y);
         if (p.Confirm) Confirm();
@@ -1470,6 +1580,7 @@ class HomeWindow : DesktopWindow
             // On the games page these buttons work on the games, as the hints row says.
             if (p.Previous || p.Next) ChooseList(gameList + (p.Next ? 1 : -1));
             if (zone == Zone.Row && (p.Wallpaper || p.Play)) MarkGame(p.Wallpaper);
+            if (p.Pick) PickGame();
             return;
         }
         if (p.Wallpaper) NextWallpaper();
@@ -1498,6 +1609,8 @@ class HomeWindow : DesktopWindow
         RefreshMusic();
         Every(3, delegate { if (!Resting || Shown("music")) RefreshMusic(); });
         Every(5, GiveBack);
+        Every(60, delegate { PlayTime.Count(dir, BarWindow.ProgramOf(BarWindow.ProcessOf(Native.GetForegroundWindow())), allGames, DateTime.Now); });
+        Closed += delegate { PlayTime.Save(DateTime.Now); };
         WallpaperLights(true);
         // Quick only while a controller can steer something here. During a game it just looks now and then whether that is over.
         var listen = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };

@@ -229,7 +229,7 @@ static class Tests
             Look.Set("theme", "Ocean"); Look.Set(Look.Layouts["Cockpit"]); Look.SetPrivate("notes", "milk\n\u00e6gg"); Look.SetPrivate("barPins", "A | app:A\nB | \\\\other\\b.exe"); Look.SetPrivate("photos", @"\\other\photos");
             Look.SaveAs();
             File.WriteAllLines(Path.Combine(one, "apps.txt"), new[] { "# apps", "Files | shell:x", "Far | //other/x.exe", "Near | app:N | file://other/i.ico" });
-            File.WriteAllLines(Path.Combine(one, "game-marks.txt"), new[] { "favourite\tmossvalley" });
+            File.WriteAllLines(Path.Combine(one, "game-marks.txt"), new[] { "favourite\tmossvalley" }); File.WriteAllText(Path.Combine(one, "play-time.txt"), "mossvalley\t12\t2026-01-01 10:00\r\n");
             string name = Copies.Save(one, one, new DateTime(2026, 1, 2)), next = Copies.Save(one, one, new DateTime(2026, 1, 2));
             Is(name + "/" + next, "KB.Home copy 2026-01-02.json/KB.Home copy 2026-01-02 (2).json", "a copy never replaces another");
             Is(HomeWindow.MenuKey, "Ctrl+Alt+M", "the usual key"); Look.SetPrivate("menuKey", "K"); Is(HomeWindow.MenuKey, "Windows+Ctrl+K", "the other key"); Look.SetPrivate("menuKey", ""); Is(HomeWindow.MenuKey, "Ctrl+Alt+M", "and back");
@@ -240,7 +240,7 @@ static class Tests
             Is(Look.Private("barPins") + Look.Private("photos"), "A | app:A", "and the pins without the far one");
             Is(string.Join("/", File.ReadAllLines(Path.Combine(two, "apps.txt"))), "# apps/Files | shell:x", "the apps");
             Is(File.ReadAllText(Path.Combine(two, "games.txt")), "Mine | app:Mine", "a list that is not in the copy stays");
-            Is(File.ReadAllLines(Path.Combine(two, "game-marks.txt"))[0], "favourite\tmossvalley", "the favourites");
+            Is(File.ReadAllLines(Path.Combine(two, "game-marks.txt"))[0], "favourite\tmossvalley", "the favourites"); var timed = new Item { Label = "Mossvalley" }; PlayTime.Fill(two, new[] { timed }); Is(timed.Minutes, 12, "and how long they were played"); PlayTime.Forget();
             Is(string.Join("/", Look.SavedNames()), "Look 1", "the saved looks");
             Look.Load(two); Is(Look.Theme.Name + Look.Private("notes"), "Oceanmilk\n\u00e6gg", "also after a new start");
             Is(Look.Keep(@"..\x", new Dictionary<string, object>()) || Look.Keep("a/b", new Dictionary<string, object>()) || Look.Keep("", new Dictionary<string, object>()), false, "a name cannot lead to another folder");
@@ -757,6 +757,7 @@ static class Tests
                     Look.Set(new Dictionary<string, object> { { "theme", t.Name }, { "accent", accent } });
                     Is(Contrast(Ui.Fore.Color, t.Top) >= 7 && Contrast(Ui.Fore.Color, t.Bottom) >= 7, true, "text can be read on " + t.Name);
                     Is(Contrast(Ui.Soft.Color, t.Top) >= 4.5, true, "soft text can be read on " + t.Name);
+                    Is(Contrast(Ui.Alarm, t.Top) >= 4.5 && Contrast(Ui.Alarm, t.Bottom) >= 4.5, true, "a warning can be read on " + t.Name);
                     Is(Contrast(System.Windows.Media.Colors.White, Solid(t.High)) >= 4.5 && Contrast(System.Windows.Media.Colors.White, Solid(t.Low)) >= 4.5, true, "white text can be read on the background of " + t.Name);
                     Is(Contrast(Ui.OnAccent.Color, Ui.Accent.Color) >= 4.5, true, "text on " + accent + " with " + t.Name);
                 }
@@ -1074,6 +1075,7 @@ static class Tests
         Is(goes(0, 0, 1), 3, "straight down"); Is(goes(4, 0, 1), 6, "down to the slider"); Is(goes(6, 0, 1), -1, "nothing further down, so it leaves the board");
         Is(goes(5, 0, -1), 2, "straight up"); Is(goes(0, -1, 0), -1, "nothing further left"); Is(goes(5, -1, 0), 4, "left stays in the row");
         Is(goes(7, 0, 1), 5, "down to the nearest in another column");
+        Is(goes(5, 1, 0), 7, "right to one that stands higher, when nobody else is in the row"); Is(goes(3, -1, 0), -1, "nothing further left in any row"); Is(goes(6, 1, 0), 7, "and from the slider, past all that stand over it");
         Is(HomeWindow.HintsFor(true, false, false, false)[0][1], "Play", "hints for games");
         var gl = new List<Item> { new Item { Label = "Beta", Minutes = 5, Played = new DateTime(2026, 1, 3) }, new Item { Label = "Alpha", Minutes = 90, Played = new DateTime(2026, 1, 1) }, new Item { Label = "Gamma", Minutes = 30, Played = new DateTime(2026, 1, 2) } };
         Is(string.Join(",", HomeWindow.InList(gl, 0, g => false, g => false).Select(g => g.Label)), "Beta,Gamma,Alpha", "recent games first");
@@ -1194,6 +1196,7 @@ static class Tests
         Rest.SleepIn(30); Is(faded, "9 0 ", "more time takes it back"); Rest.SleepIn(0); Is(faded, "9 0 ", "only once");
         Rest.SleepIn(15); now = now.AddMinutes(5); Rest.Look(); now = now.AddMinutes(10); Rest.Look(); Is(faded, "9 0 10 ", "asleep: they stay out");
         Rest.Dims = () => false; Rest.Fade = delegate { };
+        WhenDownloaded(ref now, () => slept);
         TimerAndLights();
         Rest.Off = off; Rest.Now = clock; Rest.Say = say;
     }
@@ -1399,6 +1402,68 @@ static class Tests
     }
 
     const System.Reflection.BindingFlags Within = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+    static Downloads.Game Of(string id, int state, bool updating = false) { return new Downloads.Game { Id = id, Name = "Game " + id, State = state, Updating = updating }; }
+
+    static void Reads()
+    {
+        // What the numbers of Steam mean.
+        Func<Downloads, bool, Downloads.Game[], string> take = (d, running, games) => { d.Take(games.ToList(), running); return d.Active + " " + d.Done + " " + d.Text; };
+        var one = new Downloads();
+        Is(take(one, true, new[] { Of("1", 4), Of("2", 6) }), "False False Waits for a download to begin", "nothing is on its way, and an update that waits for its hour is not");
+        Is(take(one, true, new[] { Of("1", 4), Of("2", 1026) }), "True False Waits for Game 2", "one");
+        Is(take(one, true, new[] { Of("1", 6, true), Of("2", 1026) }), "True False Waits for 2 downloads", "two, one known from the registry");
+        Is(take(one, false, new[] { Of("1", 6), Of("2", 1026) }), "False False Waits, the download has stopped", "Steam was closed");
+        Is(take(one, true, new[] { Of("1", 4), Of("2", 1538) }), "False True Done, waits until nobody is here", "one is whole, and the other was paused by hand");
+        Is(take(one, true, new[] { Of("1", 4), Of("2", 2) }), "False False Waits, the download has stopped", "in the line and not begun");
+        Is(take(one, true, new[] { Of("1", 4) }), "False True Done, waits until nobody is here", "cancelled: not waited for");
+        var two = new Downloads(); take(two, true, new[] { Of("5", 1026) });
+        Is(take(two, true, new[] { Of("5", 1538) }), "False False Waits, the download has stopped", "all of it paused is not done"); Is(take(two, true, new Downloads.Game[0]), "False False Waits, the download has stopped", "nor is all of it cancelled");
+
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string file = Path.Combine(dir, "appmanifest_7.acf");
+            File.WriteAllText(file, "\"AppState\"\n{\n\t\"appid\"\t\t\"7\"\n\t\"name\"\t\t\"Seven\"\n\t\"StateFlags\"\t\t\"1026\"\n}");
+            var got = Downloads.Read(new[] { dir }, id => id == "7");
+            Is(got.Count + got[0].Id + got[0].Name + got[0].State + got[0].Updating, "17Seven1026True", "read from Steam's file");
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) Is(Downloads.Read(new[] { dir }, id => false), null, "a file being written says nothing");
+            File.WriteAllText(file, ""); Is(Downloads.Read(new[] { dir }, id => false), null, "nor does an empty one"); Is(Downloads.Read(new[] { dir + "x" }, id => false), null, "or a drive that is away");
+        }
+        finally { Directory.Delete(dir, true); }
+        float loud = MediaVolume.Loudest(); Is(loud >= 0 && loud <= 1, true, "how loud it is");
+    }
+
+    static void WhenDownloaded(ref DateTime now, Func<int> slept)
+    {
+        Reads();
+        var somebody = Rest.Somebody; var ask = Rest.Ask; var say = Rest.Say; var fade = Rest.Fade; var clock = Rest.Now;
+        DateTime at = now; bool here = false; string said = "", faded = ""; int before = slept(), asked = 0;
+        var games = new List<Downloads.Game> { Of("1", 1026) };
+        Action<double> on = minutes => { for (double m = 0; m < minutes * 60; m += 5) { at = at.AddSeconds(5); Rest.Look(); } };
+        try
+        {
+            Rest.Now = () => at; Rest.Somebody = () => here; Rest.Ask = answer => { asked++; answer(games, true); }; Rest.Say = t => said += t.Contains("five minutes") ? "5" : "1"; Rest.Fade = m => faded += m + " "; Rest.Dims = () => true;
+            Is(Rest.AfterDownloads + Rest.DownloadsText, "FalseOff", "off from the start");
+            Rest.AfterDownloads = true; Is(Rest.DownloadsText, "Waits for Game 1", "asked at once");
+            on(60); Is(slept() - before + Rest.SleepText, "0Off", "waits as long as it takes"); Is(asked > 150 && asked < 185, true, "asks three times a minute: " + asked);
+            games = null; on(1); Is(Rest.DownloadsText, "Waits for Game 1", "no answer changes nothing");
+            games = new List<Downloads.Game> { Of("1", 4) }; on(2.5); Is(Rest.SleepText + said, "Off", "a moment for the next one in the line");
+            games = new List<Downloads.Game> { Of("1", 4), Of("2", 1026) }; on(5); Is(Rest.DownloadsText + said, "Waits for Game 2", "which came");
+            here = true; games = new List<Downloads.Game> { Of("1", 4), Of("2", 4) }; on(20); Is(Rest.DownloadsText + said, "Done, waits until nobody is here", "not while somebody is here");
+            here = false; on(4.5); Is(said, "", "nor right after"); on(1); Is(said + Rest.DownloadsText, "5Done, sleeps in 5 min", "then it says so"); Is(faded.Split(' ').Length, 2, "and the lights go out slowly");
+            on(2); here = true; on(0.1); here = false; Is(Rest.SleepText + slept() + faded.EndsWith(" 0 "), "Off" + before + "True", "a touch of the mouse stops it, and the lights come back");
+            on(5.5); Is(said, "55", "it is tried again when nobody is here"); on(5.2); Is(slept() - before + said + Rest.AfterDownloads + Rest.SleepText, "1551FalseOff", "it sleeps once, and is done with it");
+            on(30); Is(slept() - before, 1, "and not again");
+
+            games = new List<Downloads.Game> { Of("3", 1026) }; Rest.AfterDownloads = true; Rest.SleepIn(60); games = new List<Downloads.Game> { Of("3", 4) }; on(30); Is(Rest.SleepText, "In 30 min", "a time that was chosen stays");
+            Rest.SleepIn(0); on(1.5); Is(Rest.DownloadsText, "Done, sleeps in 4 min", "without it, the downloads decide"); Rest.AfterDownloads = false; Is(Rest.SleepText + Rest.DownloadsText, "OffOff", "switched off just before");
+            int last = asked; on(5); Is(asked, last, "nothing is asked while it is off");
+        }
+        finally { Rest.AfterDownloads = false; Rest.SleepIn(0); Rest.Somebody = somebody; Rest.Ask = ask; Rest.Say = say; Rest.Fade = fade; Rest.Now = clock; Rest.Dims = () => false; }
+        now = at;
+    }
+
     static object Get(Type t, object o, string field) { return t.GetField(field, Within).GetValue(o); }
     static void Put(Type t, object o, string field, object value) { t.GetField(field, Within).SetValue(o, value); }
 
@@ -1934,6 +1999,67 @@ static class Tests
             mark.Invoke(home, new object[] { true });
             Is(File.ReadAllText(marks).Contains("favourite\tthree"), true, "a favourite that did not show as one stays one");
             mark.Invoke(home, new object[] { true }); Is(File.ReadAllText(marks).Contains("three"), false, "and the press after that takes the mark off");
+
+            // A drive that is nearly full.
+            const long Gb = 1L << 30;
+            Is(StorageWidget.Tight(9 * Gb, 100 * Gb), true, "more than nine tenths is nearly full"); Is(StorageWidget.Tight(10 * Gb, 100 * Gb), false, "nine tenths is not yet");
+            Is(StorageWidget.Tight(0, 100 * Gb), true, "nothing left"); Is(StorageWidget.Tight(0, 0), false, "a drive that does not say how large it is");
+            var level = new Level(200, null) { Value = 0.95 }; Func<System.Windows.Media.Color> shade = () => ((System.Windows.Media.SolidColorBrush)((System.Windows.Controls.Border)Get(typeof(Level), level, "fill")).Background).Color;
+            level.Alarm = true; Is(shade(), Ui.Alarm, "its bar is red"); level.Colour(); Is(shade(), Ui.Alarm, "and stays so when the lights change"); level.Alarm = false; Is(shade(), Ui.Accent.Color, "and goes back");
+
+            // Just start typing, on the games page.
+            var meant = typeof(HomeWindow).GetMethod("Meant", Within);
+            var names = new[] { "Alpha", "Beta Two", "\u00C9clair", "Beta One", "The Gamma", "7 Steps", "Delta: Eleven", null, "Aaron" };
+            Func<string, int, object> go = (w, now) => meant.Invoke(null, new object[] { names, w, now });
+            Is(go("b", 0), 1, "a letter goes to the first name with it"); Is(go("b", 1), 3, "and on to the next"); Is(go("B", 3), 1, "and around");
+            Is(go("be", 3), 3, "more letters stay on a name that fits"); Is(go("beta o", 1), 3, "with a space in it"); Is(go("e", 0), 2, "accents do not matter");
+            Is(go("g", 0), 4, "a word inside the name, when no name begins with it"); Is(go("ele", 0), 6, "also after a sign"); Is(go("7", 0), 5, "a number");
+            Is(go("aa", 0), 8, "the same letter twice is a name first"); Is(go("bb", 1), 3, "or else the next one with that letter");
+            Is(go("x", 0), -1, "nothing"); Is(go("-", 0), -1, "a sign alone"); Is(go(" ", 0), -1, "a space alone"); Is(meant.Invoke(null, new object[] { new string[0], "a", 0 }), -1, "no games");
+            // How long the games are played.
+            string times = Path.Combine(Path.GetTempPath(), "kb-home-times-" + Guid.NewGuid()); Directory.CreateDirectory(times);
+            try
+            {
+                var steamy = new Item { Label = "Mossvalley", Folder = @"\common\Mossvalley\", Timed = true, Minutes = 600 }; var other = new Item { Label = "Tidebreaker", Folder = @"D:\Games\Tidebreaker\" }; var inner = new Item { Label = "Tidebreaker 2", Folder = @"D:\Games\Tidebreaker\Two\" }; var byName = new Item { Label = "Paper Fox" };
+                var list = new List<Item> { steamy, other, inner, byName }; var day = new DateTime(2026, 5, 6, 20, 0, 0); string kept = PlayTime.FileOf(times);
+                Is(PlayTime.GameOf(@"D:\Games\Tidebreaker\bin\t.exe", list) == other, true, "the game by its folder"); Is(PlayTime.GameOf(@"d:\games\tidebreaker\two\t.exe", list) == inner, true, "the inner one"); Is(PlayTime.GameOf(@"C:\Windows\explorer.exe", list) == null && PlayTime.GameOf("", list) == null, true, "no game");
+                PlayTime.Forget(); PlayTime.Count(times, @"C:\Windows\explorer.exe", list, day); Is(File.Exists(kept), false, "nothing played, nothing written");
+                PlayTime.Count(times, @"E:\steamapps\common\Mossvalley\m.exe", list, day); Is(steamy.Minutes, 600, "Steam counts its own");
+                for (int i = 0; i < 90; i++) PlayTime.Count(times, @"D:\Games\Tidebreaker\t.exe", list, day.AddMinutes(i)); Is(other.Minutes, 90, "ninety minutes"); Is(Played.About(other).EndsWith(", 1 hour counted so far"), true, "says since when: " + Played.About(other)); Is(Played.About(steamy).EndsWith("10 hours in total"), true, "Steam's is the whole time");
+                PlayTime.Count(times, @"C:\Paper Fox\p.exe", list, day.AddMinutes(90)); PlayTime.Count(times, "", list, day.AddMinutes(91)); Is(File.ReadAllText(kept), "tidebreaker\t90\t2026-05-06 21:29\r\npaperfox\t1\t2026-05-06 21:30\r\n", "in the file once the game is over");
+                PlayTime.Forget(); var later = new List<Item> { new Item { Label = "Tidebreaker" }, new Item { Label = "Paper Fox", Timed = true, Minutes = 7 } }; PlayTime.Fill(times, later); Is(later[0].Minutes + " " + later[0].Played.ToString("HH:mm") + " " + later[1].Minutes, "90 21:29 7", "back after a new start");
+                PlayTime.On = false; PlayTime.Count(times, @"D:\Games\Tidebreaker\t.exe", list, day.AddHours(3)); Is(other.Minutes, 90, "switched off"); PlayTime.On = true;
+                File.WriteAllText(kept, "a\tx\t\r\n\t5\t\nb\t-3\t\nc\t4\tnever\r\nd\t99999999999\t\r\n"); PlayTime.Forget(); var odd = new List<Item> { new Item { Label = "a" }, new Item { Label = "b" }, new Item { Label = "c" }, new Item { Label = "d" } }; PlayTime.Fill(times, odd); Is(string.Join(",", odd.Select(o => o.Minutes)) + Played.When(odd[2]), "0,0,4,0Not played yet", "a damaged file");
+                using (new FileStream(kept, FileMode.Open, FileAccess.Read, FileShare.None)) { PlayTime.Forget(); PlayTime.Count(times, @"D:\Games\Tidebreaker\t.exe", list, day); PlayTime.Save(day); } Is(File.ReadAllText(kept).StartsWith("a\tx"), true, "one that another program holds is not written over");
+            }
+            finally { PlayTime.Forget(); Directory.Delete(times, true); }
+
+            // Pick a game for me.
+            var pick = typeof(HomeWindow).GetMethod("Pick", Within); var had = new List<string>(); var dice = new Random(5); var five = new[] { "a", "b", "c", "d", "e" }; int now9 = 0; var turns = new List<string>();
+            for (int i = 0; i < 4; i++) { now9 = (int)pick.Invoke(null, new object[] { five, now9, had, dice }); turns.Add(five[now9]); }
+            Is(turns.Distinct().Count(), 4, "four picks are four games"); bool stays = false; for (int i = 0; i < 200; i++) { int was = now9; now9 = (int)pick.Invoke(null, new object[] { five, now9, had, dice }); stays |= was == now9; }
+            Is(stays, false, "never the one that is marked"); Is(pick.Invoke(null, new object[] { new[] { "a" }, 0, had, dice }), -1, "no other one"); Is(pick.Invoke(null, new object[] { new string[0], 0, had, dice }), -1, "none at all");
+            Is(Gamepad.FromXbox(0x80, 0, 0), 32768, "the right stick of an Xbox controller, pressed"); var stick = new byte[64]; stick[0] = 1; stick[1] = stick[2] = 128; stick[8] = 8; stick[9] = 0x80; Is(Gamepad.Parse(stick, 0, 64, false), 32768, "and of a PlayStation one");
+
+            // Rain that is coming, and lines to tick off.
+            Func<int, int, WeatherWidget.Hour> hour = (h, c) => new WeatherWidget.Hour { At = new DateTime(2026, 1, 1).AddHours(h), Code = c }; Look.Set("clockStyle", "24 hours"); var noon = new DateTime(2026, 1, 1, 12, 15, 0);
+            Is(WeatherWidget.Soon(3, noon, new[] { hour(12, 61), hour(13, 3), hour(18, 61), hour(19, 71) }), "Rain from 18:00", "an hour that has begun is not coming"); Is(WeatherWidget.Soon(3, noon, new[] { hour(20, 71) }), "Snow from 20:00", "snow");
+            Is(WeatherWidget.Soon(61, noon, new[] { hour(13, 63), hour(15, 2) }), "Dry from 15:00", "when it is over"); Is(WeatherWidget.Soon(3, noon, new[] { hour(13, 1), hour(25, 61) }), "", "tomorrow is far away"); Is(WeatherWidget.Soon(61, noon, new WeatherWidget.Hour[0]), "", "no hours known");
+            Look.SetPrivate("notes", ""); var note = new NotesWidget(); typeof(Widget).GetField("Spot").SetValue(note, new Spot { W = 4, H = 2 }); typeof(NotesWidget).GetMethod("Build", Within).Invoke(note, null);
+            var paper = (System.Windows.Controls.TextBox)Get(typeof(NotesWidget), note, "box"); Action tick = () => typeof(NotesWidget).GetMethod("ToTick", Within).Invoke(note, null);
+            paper.Text = "one\ntwo"; paper.CaretIndex = 5; tick(); Is(paper.Text + paper.CaretIndex, "one\n\u2610 two7", "a line gets a box, and the writing goes on where it was"); tick(); Is(paper.Text, "one\n\u2611 two", "ticked off"); tick(); Is(paper.Text, "one\n\u2610 two", "and not");
+            paper.CaretIndex = 0; tick(); Is(paper.Text, "\u2610 one\n\u2610 two", "the first line"); paper.Text = ""; tick(); Is(paper.Text + paper.CaretIndex, "\u2610 2", "an empty note");
+            var able = typeof(NotesWidget).GetMethod("Tickable", Within); Is(able.Invoke(null, new object[] { "a \u2610", 2 }), false, "a box in the middle of a line is only a sign"); Is(able.Invoke(null, new object[] { "a\n\u2611", 2 }), true, "one that begins it is not"); Is(able.Invoke(null, new object[] { "", -1 }), false, "nothing under the mouse");
+
+            var typed = typeof(HomeWindow).GetMethod("Typed", Within); var showing = typeof(HomeWindow).GetField("view", Within); object before = showing.GetValue(home);
+            Func<int> at = () => (int)games.GetType().GetField("Selected").GetValue(games);
+            games.GetType().GetMethod("Fill").Invoke(games, new object[] { new[] { "Alpha", "Beta", "Bravo" }.Select(n => new Item { Label = n }).ToList() });
+            showing.SetValue(home, Enum.Parse(showing.FieldType, "Games"));
+            typed.Invoke(home, new object[] { "b" }); Is(at(), 1, "typing a letter marks the game"); typed.Invoke(home, new object[] { "r" }); Is(at(), 2, "the next letter belongs to it");
+            Put(typeof(HomeWindow), home, "wrote", DateTime.UtcNow.AddSeconds(-5)); typed.Invoke(home, new object[] { "a" }); Is(at(), 0, "after a pause it begins again");
+            typed.Invoke(home, new object[] { "x" }); Is(at(), 0, "no such game leaves the mark");
+            Is(typed.Invoke(home, new object[] { "\u0017" }), false, "Ctrl and a letter is not writing"); Is(typed.Invoke(home, new object[] { "" }), false, "nor is nothing");
+            showing.SetValue(home, before); games.GetType().GetMethod("Fill").Invoke(games, new object[] { three });
 
             File.WriteAllText(row, "# mine\r\nPaint | app:Paint\r\n");
             new AppList(row).Toggle("Notes");

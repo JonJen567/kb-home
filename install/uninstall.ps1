@@ -7,7 +7,7 @@ $back = $true   # the desktop is as it was before KB.Home
 # Takes away what belongs to KB.Home. When the desktop could not be put back, the copies of the old wallpaper stay, as they may be
 # the only ones, and so does the file that says what went wrong.
 function Remove-Own([string]$Target, [bool]$back) {
-    $mine = 'guide', 'start.profile', 'screens', 'apps.txt', 'games.txt', 'game-marks.txt', 'look.json', 'lights.json', 'ps5', 'sounds-on', 'side-panel-off', 'side-panel-2-off', 'side-panel-3-off', 'side-panel-4-off', 'side-panel-5-off', 'notifications-off', 'windows-start-menu', 'windows-taskbar', 'errors.log', 'crashes.log', 'taskbar', 'look.json.bad', 'look.json.new', 'lights.json.new', 'ps5.new', 'apps.txt.new', 'games.txt.new', 'game-marks.txt.new', 'icons-back'
+    $mine = 'guide', 'start.profile', 'screens', 'apps.txt', 'games.txt', 'game-marks.txt', 'play-time.txt', 'look.json', 'lights.json', 'ps5', 'sounds-on', 'side-panel-off', 'side-panel-2-off', 'side-panel-3-off', 'side-panel-4-off', 'side-panel-5-off', 'notifications-off', 'windows-start-menu', 'windows-taskbar', 'errors.log', 'crashes.log', 'taskbar', 'look.json.bad', 'look.json.new', 'lights.json.new', 'ps5.new', 'apps.txt.new', 'games.txt.new', 'game-marks.txt.new', 'play-time.txt.new', 'icons-back'
     $folders = 'looks', 'icons', 'update'
     if ($back) { $mine += 'error.log'; $folders += 'backup' }
     foreach ($file in [IO.File]::ReadAllLines("$Target\files.txt") + $mine) { Remove-Item -LiteralPath "$Target\$file" -Force -ErrorAction SilentlyContinue }

@@ -171,6 +171,38 @@ static class MediaVolume
         finally { for (int i = used.Count - 1; i >= 0; i--) Marshal.ReleaseComObject(used[i]); }
     }
 
+    // How loud it is right now on the loudest speaker, from 0 to 1, whatever plays it.
+    public static float Loudest()
+    {
+        float most = 0;
+        var used = new List<object>();
+        try
+        {
+            object all = new Enumerator(); used.Add(all);
+            IDevices devices; int count;
+            if (((IEnumerator)all).EnumAudioEndpoints(0, 1, out devices) != 0) return 0;
+            used.Add(devices);
+            devices.GetCount(out count);
+            for (int d = 0; d < count; d++)
+            {
+                IDevice device; object meter; float level;
+                Guid id = typeof(IMeter).GUID;
+                if (devices.Item(d, out device) != 0) continue;
+                used.Add(device);
+                if (device.Activate(ref id, 23, IntPtr.Zero, out meter) != 0) continue;
+                used.Add(meter);
+                if (((IMeter)meter).GetPeakValue(out level) == 0) most = Math.Max(most, level);
+            }
+        }
+        catch (COMException) { }   // a speaker was unplugged just now
+        catch (InvalidCastException) { }
+        finally { for (int i = used.Count - 1; i >= 0; i--) Marshal.ReleaseComObject(used[i]); }
+        return most;
+    }
+
+    [ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IMeter { [PreserveSig] int GetPeakValue(out float level); }
+
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class Enumerator { }
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

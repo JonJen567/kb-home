@@ -182,9 +182,13 @@ class Level : Grid
     // A little more or less, with the arrows.
     public void Step(double by) { if (change == null || !IsEnabled) return; Value = level + by; change(level); }
 
+    bool alarm;
+    public bool Alarm { get { return alarm; } set { alarm = value; Colour(); } }   // in red, as it is nearly full
+
     // Takes the room's colour.
     public void Colour()
     {
+        if (alarm) { fill.Background = Ui.Solid(Ui.Alarm); return; }
         Color c = Ui.Room;
         fill.Background = thin ? (Brush)Ui.Accent : new LinearGradientBrush(Color.FromArgb(90, c.R, c.G, c.B), c, 0);
     }

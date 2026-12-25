@@ -11,7 +11,8 @@ using System.Windows.Media;
 static class Fonts
 {
     public const string Usual = "Windows", Same = "As the text";
-    const string Plain = "Segoe UI Variable Display, Segoe UI";
+    // The last one is for signs, so that the empty box and the ticked one in a note come from the same font.
+    const string Plain = "Segoe UI Variable Display, Segoe UI, Segoe UI Symbol";
     // Easy to read from across a room: no thin lines, tall small letters.
     static readonly string[] Good = { "Outfit", "Lexend", "Space Grotesk", "Sora", "Oxanium", "Bahnschrift", "Cascadia Code", "Trebuchet MS", "Georgia" };
     public static readonly string Folder = Path.Combine(Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location), "fonts");

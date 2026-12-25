@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -515,7 +516,7 @@ class WeatherWidget : Widget
     public static string Address(string place, bool warm)
     {
         string[] p = place.Split('|');
-        return "https://api.open-meteo.com/v1/forecast?latitude=" + Uri.EscapeDataString(p[1]) + "&longitude=" + Uri.EscapeDataString(p[2]) + "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6" + (warm ? "&temperature_unit=fahrenheit" : "");
+        return "https://api.open-meteo.com/v1/forecast?latitude=" + Uri.EscapeDataString(p[1]) + "&longitude=" + Uri.EscapeDataString(p[2]) + "&current=temperature_2m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&forecast_hours=24&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6" + (warm ? "&temperature_unit=fahrenheit" : "");
     }
     public static Func<string, Task<Map>> From = Get;   // the tests answer here themselves
 
@@ -533,6 +534,29 @@ class WeatherWidget : Widget
         catch (Exception) { if (last == null && !Asked) { Wait(); problem.Text = "No weather now. Trying again later."; } asked = DateTime.UtcNow.AddMinutes(-17); }   // three minutes
         asking = false;
         if (place != Look.Private("weather")) Tick();   // another place was chosen meanwhile, and that was the answer for the old one
+    }
+
+    // One hour of the forecast, in the time of the place itself.
+    public struct Hour { public DateTime At; public int Code; public bool Night; public object Heat; }
+    static List<Hour> Hours(Map all)
+    {
+        var list = new List<Hour>();
+        object part;
+        if (!all.TryGetValue("hourly", out part) || !(part is Map)) return list;
+        var h = (Map)part;
+        object[] times = (object[])h["time"], codes = (object[])h["weather_code"], days = (object[])h["is_day"], heats = (object[])h["temperature_2m"];
+        for (int i = 0; i < times.Length; i++)
+            if (codes[i] != null && heats[i] != null) list.Add(new Hour { At = DateTime.Parse((string)times[i], CultureInfo.InvariantCulture), Code = Convert.ToInt32(codes[i]), Night = Convert.ToInt32(days[i] ?? 1) == 0, Heat = heats[i] });
+        return list;
+    }
+
+    // What changes in the next twelve hours: when rain or snow begins, or when it is over. Empty when nothing does.
+    public static string Soon(int code, DateTime now, IEnumerable<Hour> hours)
+    {
+        bool wet = code >= 51;
+        foreach (Hour h in hours)
+            if (h.At > now && h.At <= now.AddHours(12) && h.Code >= 51 != wet) return (wet ? "Dry" : Name(h.Code)) + " from " + Look.Time(h.At);
+        return "";
     }
 
     static string Degrees(object v) { return Math.Round(Convert.ToDouble(v, CultureInfo.InvariantCulture)) + "°"; }
@@ -553,8 +577,13 @@ class WeatherWidget : Widget
             face.Children.Clear();
             double size = tall ? 60 : 46;
             var sign = new Sign { Width = tall ? 84 : 64, Height = tall ? 84 : 64, Code = code, Night = night };
-            TextBlock heat = Ui.Bold(Degrees(now["temperature_2m"]), size), about = Ui.Text(Name(code), 17, null), where = Ui.Text(lastFor.Split('|')[0], 15, Ui.Soft);
-            var words = wide || !tall ? Column(about, where) : Column();
+            List<Hour> hours = Hours(last);
+            object clock;
+            DateTime at = now.TryGetValue("time", out clock) ? DateTime.Parse((string)clock, CultureInfo.InvariantCulture) : DateTime.Now;
+            string soon = Soon(code, at, hours);
+            TextBlock heat = Ui.Bold(Degrees(now["temperature_2m"]), size), about = Ui.Text(Name(code), 17, null), where = Ui.Text(lastFor.Split('|')[0], 15, Ui.Soft), next = Ui.Text(soon, 15, null);
+            // In a low one there is room for two lines, and what is coming says more than where it is.
+            var words = soon == "" ? wide || !tall ? Column(about, where) : Column() : !tall ? Column(about, next) : wide ? Column(about, next, where) : Column();
             words.Margin = new Thickness(18, 0, 0, 0); words.MaxWidth = Math.Max(0, Wide - sign.Width - 150);
             var top = Row(sign, At(heat, 12, 0, 0, 0), words);
             heat.VerticalAlignment = VerticalAlignment.Center;
@@ -565,16 +594,32 @@ class WeatherWidget : Widget
             face.Children.Add(top);
             if (!tall) return;
             int count = Math.Min(codes.Length - 1, Math.Max(2, (int)(Wide / 92)));
-            var row = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = count, VerticalAlignment = VerticalAlignment.Bottom };
+            // Every second hour, as the weather seldom turns twice in between.
+            List<Hour> coming = hours.Where(h => h.At > at).Where((h, i) => i % 2 == 0).Take(count).ToList();
+            bool both = Spot.H > 2 && coming.Count > 0, byHour = !both && coming.Count > 0 && Look.Private("weatherRow") == "hours";
+            Func<UniformGrid> line = () => new UniformGrid { Rows = 1, Columns = count, Background = Brushes.Transparent };
+            Action<UniformGrid, FrameworkElement[]> put = (into, parts) =>
+            {
+                foreach (FrameworkElement e in parts) e.HorizontalAlignment = HorizontalAlignment.Center;
+                parts[1].Margin = new Thickness(0, 4, 0, 4);
+                into.Children.Add(Column(parts));
+            };
+            UniformGrid next24 = line(), nextDays = line();
+            foreach (Hour h in coming) put(next24, new FrameworkElement[] { Ui.Text(Look.Time(h.At), 15, Ui.Soft), new Sign { Width = 44, Height = 44, Code = h.Code, Night = h.Night }, Ui.Bold(Degrees(h.Heat), 18) });
             for (int i = 1; i <= count; i++)
             {
                 DateTime day = DateTime.Parse((string)dates[i], CultureInfo.InvariantCulture);
-                TextBlock name = Ui.Text(day.ToString("ddd"), 15, Ui.Soft), high = Ui.Bold(Degrees(highs[i]), 18), low = Ui.Text(Degrees(lows[i]), 15, Ui.Soft);
-                var s = new Sign { Width = 44, Height = 44, Code = Convert.ToInt32(codes[i]) };
-                foreach (FrameworkElement e in new FrameworkElement[] { name, s, high, low }) e.HorizontalAlignment = HorizontalAlignment.Center;
-                row.Children.Add(Column(name, At(s, 0, 4, 0, 4), high, low));
+                put(nextDays, new FrameworkElement[] { Ui.Text(day.ToString("ddd"), 15, Ui.Soft), new Sign { Width = 44, Height = 44, Code = Convert.ToInt32(codes[i]) }, Ui.Bold(Degrees(highs[i]), 18), Ui.Text(Degrees(lows[i]), 15, Ui.Soft) });
             }
-            face.Children.Add(row);
+            if (both) { face.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Children = { At(next24, 0, 0, 0, 16), nextDays } }); return; }
+            // With room for one row, a press changes between the hours and the days.
+            var turn = new PressBox { VerticalAlignment = VerticalAlignment.Bottom, Background = Brushes.Transparent, Child = byHour ? next24 : nextDays };
+            if (coming.Count > 0)
+            {
+                turn.Cursor = Cursors.Hand;
+                HomeWindow.Click(turn, byHour ? "Show the next days" : "Show the next hours", delegate { Look.SetPrivate("weatherRow", byHour ? "days" : "hours"); Show(); });
+            }
+            face.Children.Add(turn);
         }
         catch (Exception) { Wait(); problem.Text = "No weather now. Trying again later."; }   // an answer of another kind than expected
     }
@@ -944,6 +989,16 @@ class StorageWidget : Widget
     protected override UIElement Build() { return list; }
     public override void Recolour() { shown = null; if (Ui.Still || list.IsLoaded) Tick(); }
 
+    // More than nine tenths, as on KB.Setup's page about storage.
+    public static bool Tight(long free, long whole) { return whole > 0 && free < whole / 10.0; }
+
+    // KB.Setup finds what can go. Without it, Windows' own page about storage does some of that.
+    void Tidy()
+    {
+        try { if (Home != null && Home.Lights.Installed) Lights.OpenApp("storage"); else Ui.Start("ms-settings:storagesense"); }
+        catch (Exception e) { if (Home != null) Home.Say(e.Message); }
+    }
+
     static string Size(double bytes) { double gb = bytes / 1073741824; return gb >= 1000 ? (gb / 1024).ToString("0.0") + " TB" : Math.Round(gb) + " GB"; }
 
     public override void Tick()
@@ -957,14 +1012,18 @@ class StorageWidget : Widget
         list.Children.Clear();
         foreach (DriveInfo d in drives.Take(count))
         {
-            var line = new DockPanel { Margin = new Thickness(0, list.Children.Count == 0 ? 0 : 8, 0, 0) };
-            TextBlock free = Ui.Text(Size(d.AvailableFreeSpace) + " free", 16, Ui.Soft);
+            long left = d.AvailableFreeSpace;
+            bool tight = Tight(left, d.TotalSize);
+            var line = new DockPanel();
+            TextBlock free = Ui.Text((tight ? "Only " : "") + Size(left) + " free", 16, tight ? Ui.Solid(Ui.Alarm) : Ui.Soft);
             DockPanel.SetDock(free, Dock.Right);
             line.Children.Add(free); line.Children.Add(Ui.Bold("Drive " + d.Name.Substring(0, 1), 17));
-            list.Children.Add(line);
-            var bar = new Level(Wide, null) { Height = 20 };
-            bar.Value = 1 - d.AvailableFreeSpace / (double)d.TotalSize;
-            list.Children.Add(bar);
+            var bar = new Level(Wide, null) { Height = 20, Alarm = tight };
+            bar.Value = 1 - left / (double)d.TotalSize;
+            var both = new StackPanel();
+            both.Children.Add(line); both.Children.Add(bar);
+            var one = new PressBox { Margin = new Thickness(0, list.Children.Count == 0 ? 0 : 8, 0, 0), Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = both };
+            list.Children.Add(HomeWindow.Click(one, "Drive " + d.Name.Substring(0, 1) + ", " + free.Text + ". Make room", Tidy));
         }
     }
 }
@@ -1072,8 +1131,34 @@ class NotesWidget : Widget
     protected override UIElement Build()
     {
         box = Fields.Text("Write something to remember");
-        box.AcceptsReturn = true; box.TextWrapping = TextWrapping.Wrap; box.VerticalContentAlignment = VerticalAlignment.Top; box.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        box.AcceptsReturn = true; box.TextWrapping = TextWrapping.Wrap; box.VerticalContentAlignment = VerticalAlignment.Top; box.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        Ui.Fade(box, 14);   // less than one line, so that the line being written can be read
         box.Text = Look.Private("notes");
+        box.PreviewMouseLeftButtonDown += (s, e) =>
+        {
+            Point p = e.GetPosition(box);
+            int i = box.GetCharacterIndexFromPoint(p, false);
+            if (!Tickable(box.Text, i) || !Around(i).Contains(p)) return;
+            Swap(i); e.Handled = true;
+        };
+        box.PreviewMouseMove += (s, e) =>
+        {
+            Point p = e.GetPosition(box);
+            int i = box.GetCharacterIndexFromPoint(p, false);
+            box.Cursor = Tickable(box.Text, i) && Around(i).Contains(p) ? Cursors.Hand : null;
+        };
+        box.PreviewKeyDown += (s, e) =>
+        {
+            if (e.Key != Key.Enter || box.SelectionLength > 0) return;
+            if (Keyboard.Modifiers == ModifierKeys.Control) { ToTick(); e.Handled = true; return; }
+            if (Keyboard.Modifiers != ModifierKeys.None) return;
+            // The next line gets a box too. Enter on one with nothing in it ends the list.
+            int from = Start(box.Text, box.CaretIndex);
+            if (!Tickable(box.Text, from) || box.CaretIndex < from + 2) return;
+            if (Line(box.Text, from).Length <= 2) { box.Select(from, Line(box.Text, from).Length); box.SelectedText = ""; }
+            else { box.SelectedText = "\n" + Open + " "; box.CaretIndex += box.SelectionLength; box.SelectionLength = 0; }
+            e.Handled = true;
+        };
         // Saved when the typing pauses.
         pause = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         // Only when something was typed here since the last time: otherwise an old text would replace a newer one.
@@ -1083,7 +1168,45 @@ class NotesWidget : Widget
         OnLeave(save);
         Border frame = Fields.Frame(box);
         frame.Background = null; frame.BorderThickness = new Thickness(0); frame.Padding = new Thickness(4);
-        return frame;
+        TextBlock sign = Ui.Glyph("\uE73A", 18); sign.Foreground = Ui.Soft;
+        var add = new PressBox { Width = 34, Height = 34, CornerRadius = new CornerRadius(10), Background = Brushes.Transparent, Cursor = Cursors.Hand, Child = sign, VerticalAlignment = VerticalAlignment.Top };
+        sign.HorizontalAlignment = HorizontalAlignment.Center; sign.VerticalAlignment = VerticalAlignment.Center;
+        HomeWindow.Click(add, "A line to tick off (Ctrl+Enter)", delegate { ToTick(); Window.GetWindow(box).Activate(); box.Focus(); });
+        var all = new DockPanel();
+        DockPanel.SetDock(add, Dock.Right);
+        all.Children.Add(add); all.Children.Add(frame);
+        return all;
+    }
+
+    // ---- Lines to tick off. They are signs in the text itself, so the note stays a text that can be copied anywhere. ----
+
+    const char Open = '\u2610', Closed = '\u2611';
+
+    static bool Tickable(string text, int i) { return i >= 0 && i < text.Length && (text[i] == Open || text[i] == Closed) && Start(text, i) == i; }
+    // Where the line begins that a place in the text is on, and what stands on it.
+    static int Start(string text, int i) { return i <= 0 ? 0 : text.LastIndexOf('\n', Math.Min(i, text.Length) - 1) + 1; }
+    static string Line(string text, int from) { int end = text.IndexOfAny(new[] { '\r', '\n' }, from); return end < 0 ? text.Substring(from) : text.Substring(from, end - from); }
+
+    Rect Around(int i)
+    {
+        Rect from = box.GetRectFromCharacterIndex(i), to = box.GetRectFromCharacterIndex(i, true);
+        return from.IsEmpty || to.IsEmpty ? Rect.Empty : new Rect(from.X - 2, from.Y, Math.Max(0, to.X - from.X) + 4, from.Height);
+    }
+
+    // Through the selection, so that Ctrl+Z in the note takes it back.
+    void Put(int at, int length, string text)
+    {
+        int caret = box.CaretIndex;
+        box.Select(at, length); box.SelectedText = text;
+        box.Select(Math.Max(0, Math.Min(box.Text.Length, caret >= at + length ? caret + text.Length - length : caret)), 0);
+    }
+    void Swap(int i) { Put(i, 1, (box.Text[i] == Open ? Closed : Open).ToString()); }
+
+    // Gives the line a box. One that has it is ticked off, or not any more.
+    void ToTick()
+    {
+        int from = Start(box.Text, box.CaretIndex);
+        if (Tickable(box.Text, from)) Swap(from); else Put(from, 0, Open + " ");
     }
 }
 

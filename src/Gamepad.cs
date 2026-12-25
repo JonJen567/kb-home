@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 
-struct PadInput { public int X, Y; public bool Held /* X and Y come again, as the button is still down */, Confirm, Back, Play, Wallpaper, Previous, Next, Menu; }
+struct PadInput { public int X, Y; public bool Held /* X and Y come again, as the button is still down */, Confirm, Back, Play, Wallpaper, Previous, Next, Menu, Pick; }
 
 // PlayStation controllers through Raw Input, and Xbox controllers (and all that pretend to be one) through XInput.
 // The older joystick calls (winmm) are not used, because they may not survive unplugging.
@@ -14,7 +14,7 @@ class Gamepad
     [DllImport("user32.dll")] static extern int GetRawInputData(IntPtr input, int command, byte[] data, ref int size, int headerSize);
     [DllImport("user32.dll", EntryPoint = "GetRawInputDeviceInfoW")] static extern int GetRawInputDeviceInfo(IntPtr device, int command, byte[] data, ref int size);
 
-    const int Left = 1, Right = 2, Up = 4, Down = 8, Square = 16, Cross = 32, Circle = 64, Triangle = 128, L1 = 256, R1 = 512, Options = 8192;
+    const int Left = 1, Right = 2, Up = 4, Down = 8, Square = 16, Cross = 32, Circle = 64, Triangle = 128, L1 = 256, R1 = 512, Options = 8192, R3 = 32768;
     readonly byte[] data = new byte[1024];
     readonly Dictionary<IntPtr, int> kinds = new Dictionary<IntPtr, int>();   // 0 not from Sony, 1 DualSense, 2 DualShock 4
     IntPtr window;
@@ -159,6 +159,7 @@ class Gamepad
         if ((b & 4) != 0 || x < -19000) r |= Left;
         if ((b & 8) != 0 || x > 19000) r |= Right;
         if ((b & 0x10) != 0) r |= Options;
+        if ((b & 0x80) != 0) r |= R3;
         if ((b & 0x100) != 0) r |= L1;
         if ((b & 0x200) != 0) r |= R1;
         if ((b & 0x1000) != 0) r |= Cross;
@@ -236,6 +237,7 @@ class Gamepad
         result.Previous = (pressed & L1) != 0;
         result.Next = (pressed & R1) != 0;
         result.Menu = (pressed & Options) != 0;
+        result.Pick = (pressed & R3) != 0;
         lastX = x; lastY = y; lastHeld = held;
         return result;
     }

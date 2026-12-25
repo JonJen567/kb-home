@@ -410,7 +410,7 @@ static class Ui
     }
 
     // Opens a program, file, folder or link the way Explorer would. Shared by every window, so they all open things alike.
-    public static void Start(string target) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tool(target)) { UseShellExecute = true, WorkingDirectory = Home(target) }); }
+    public static void Start(string target, string with = "") { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tool(target), with) { UseShellExecute = true, WorkingDirectory = Home(target) }); }
     // One of Windows' own programs by its full path: a bare name is also looked for in other folders, where anyone may have put
     // something of that name. One that is not there, as Notepad can be, keeps its bare name.
     public static string Tool(string name)
@@ -461,11 +461,13 @@ static class Ui
     }
 
     // A list that goes on fades out at that edge, so that nobody takes its last row for the end.
-    public static void Fade(ScrollViewer list)
+    public static void Fade(FrameworkElement around, double wide = FadeHigh)
     {
         string now = "";
-        list.ScrollChanged += delegate
+        around.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((s, e) =>
         {
+            var list = e.OriginalSource as ScrollViewer;   // of a text field it is the one inside
+            if (list == null || around is ScrollViewer && list != around) return;
             double high = list.ViewportHeight;
             if (high <= 0) return;
             bool above = list.VerticalOffset > 1, below = list.VerticalOffset < list.ScrollableHeight - 1;
@@ -473,13 +475,13 @@ static class Ui
             if (next == now) return;
             now = next;
             if (!above && !below) { list.OpacityMask = null; return; }
-            double soft = Math.Min(0.4, FadeHigh / high);
+            double soft = Math.Min(0.4, wide / high);
             var mask = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
             mask.GradientStops.Add(new GradientStop(above ? Colors.Transparent : Colors.Black, 0)); mask.GradientStops.Add(new GradientStop(Colors.Black, soft));
             mask.GradientStops.Add(new GradientStop(Colors.Black, 1 - soft)); mask.GradientStops.Add(new GradientStop(below ? Colors.Transparent : Colors.Black, 1));
             mask.Freeze();
             list.OpacityMask = mask;
-        };
+        }));
     }
     const double FadeHigh = 40;
     // Scrolls so far that it stands clear of that edge. For the arrows only: under the mouse the list would run away.
@@ -544,6 +546,8 @@ static class Ui
     {
         return fills[alpha] ?? (fills[alpha] = new SolidColorBrush(Faded(Fore.Color, alpha)));
     }
+    // For what is about to go wrong, as on KB.Setup's pages. Light on dark themes and dark on light ones, so that it can be read on both.
+    public static Color Alarm { get { return Light(Fore.Color) > 0.4 ? Color.FromRgb(255, 138, 128) : Color.FromRgb(179, 38, 30); } }
     static Color Faded(Color c, byte alpha) { return Color.FromArgb(alpha, c.R, c.G, c.B); }
     static Color Lift(Color c, int by, byte alpha) { return Color.FromArgb(alpha, (byte)Math.Min(255, c.R + by), (byte)Math.Min(255, c.G + by), (byte)Math.Min(255, c.B + by)); }
     static void Pour(LinearGradientBrush b, Color top, Color bottom) { b.GradientStops[0].Color = top; b.GradientStops[1].Color = bottom; }

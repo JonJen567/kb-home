@@ -204,6 +204,13 @@ class AppsWindow : Window
         if (all.Count == 0) Refresh();
     }
 
+    // What was written on the home screen goes into the search, also what comes while the menu is on its way.
+    public void Write(string text)
+    {
+        if (!IsVisible) Open();
+        search.Text += text; search.CaretIndex = search.Text.Length;
+    }
+
     // ---- As large, in the place and with the kind of list that were chosen ----
 
     static bool Full { get { return Look.Text("menuSize") == "Full screen"; } }

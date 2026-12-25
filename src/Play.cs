@@ -69,8 +69,9 @@ static class Played
     public static string About(Item game)
     {
         int hours = game.Minutes / 60;
-        string time = game.Minutes < 1 ? "" : hours < 1 ? game.Minutes + " minutes in total" : hours == 1 ? "1 hour in total" : hours + " hours in total";
-        return time == "" ? When(game) : When(game) + ", " + time;
+        string time = hours < 1 ? game.Minutes == 1 ? "1 minute" : game.Minutes + " minutes" : hours == 1 ? "1 hour" : hours + " hours";
+        // What KB.Home counts begins the day KB.Home came, so it is not all there ever was.
+        return game.Minutes < 1 ? When(game) : When(game) + ", " + time + (game.Timed ? " in total" : " counted so far");
     }
 }
 

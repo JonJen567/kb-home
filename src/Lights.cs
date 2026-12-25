@@ -41,17 +41,18 @@ class Lights
     static bool Find() { return !Pretend && (Places.Any(File.Exists) || File.Exists(startup)); }
     public bool Installed = Find();
 
-    public static void OpenApp()
+    // On one of its pages, when that is asked for. Older versions do not know that word and open as usual.
+    public static void OpenApp(string page = null)
     {
-        string program = Places.FirstOrDefault(File.Exists);
-        if (program == null && File.Exists(startup))
+        string program = Places.FirstOrDefault(File.Exists), link = program ?? startup;
+        if ((program == null || page != null) && link.EndsWith(".lnk") && File.Exists(link))
         {
-            // That shortcut starts it without a window, so only the program it points to is of use.
+            // The one for the start of Windows opens no window, and a shortcut takes no words along, so only the program it points to is of use.
             dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-            program = (string)shell.CreateShortcut(startup).TargetPath;
+            program = (string)shell.CreateShortcut(link).TargetPath;
         }
         if (program == null || !File.Exists(program)) throw new Exception("KB.Setup was not found");
-        Ui.Start(program);
+        Ui.Start(program, page == null ? "" : "--page=" + page);
     }
 
     public Lights(string folder)

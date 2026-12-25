@@ -23,7 +23,7 @@ static class Steam
         return (path ?? @"C:\Program Files (x86)\Steam").Replace('/', '\\');
     }
 
-    static string Value(string text, string key)
+    public static string Value(string text, string key)
     {
         Match m = Regex.Match(text, "\"" + key + "\"\\s+\"(.*?)\"", RegexOptions.IgnoreCase);
         return m.Success ? m.Groups[1].Value : "";
@@ -69,7 +69,7 @@ static class Steam
                     int.TryParse(Value(t, "StateFlags"), out state);
                     // 4 = installed. The two ids are Steam's shared runtime files and Wallpaper Engine.
                     if (id == "" || !id.All(char.IsDigit) || (state & 4) == 0 || id == "228980" || id == "431960") continue;
-                    var item = new Item { Label = name.StartsWith("appid_") ? "" : name, Folder = @"\common\" + Value(t, "installdir") + @"\" };
+                    var item = new Item { Label = name.StartsWith("appid_") ? "" : name, Folder = @"\common\" + Value(t, "installdir") + @"\", Timed = true };
                     item.Played = Time(Value(t, "LastPlayed")) ?? item.Played;
                     minutes.TryGetValue(id, out item.Minutes);
                     Dress(item, id);
