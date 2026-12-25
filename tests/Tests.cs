@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 // Checks of the parts that can be checked without a screen, a controller or the shops' own programs.
 // Run with test.cmd
@@ -94,7 +95,22 @@ static class Tests
         string[] riot = Shops.RiotStart("Riot Game valorant.live", "\"C:\\Riot Games\\Riot Client\\RiotClientServices.exe\" --uninstall-product=valorant --uninstall-patchline=live");
         Is(riot[1], "--launch-product=valorant --launch-patchline=live", "Riot game");
         Is(Shops.RiotStart("Riot Game Riot_Client.", "x"), null, "Riot Client is no game");
-        Is(Shops.XboxFolder(Encoding.ASCII.GetBytes("RGBX").Concat(new byte[] { 1, 0, 0, 0 }).Concat(Encoding.Unicode.GetBytes("XboxGames\0")).ToArray()), "XboxGames", "Xbox folder");
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()), marker = Path.Combine(dir, ".GamingRoot");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Is(Shops.XboxFolder(marker), null, "a drive without Xbox games");
+            Func<string, string> xbox = said =>
+            {
+                File.WriteAllBytes(marker, Encoding.ASCII.GetBytes("RGBX").Concat(new byte[] { 1, 0, 0, 0 }).Concat(Encoding.Unicode.GetBytes(said + "\0")).ToArray());
+                string got = Shops.XboxFolder(marker);
+                return got != null && got.StartsWith(dir + "\\") ? got.Substring(dir.Length + 1) : got;
+            };
+            Is(xbox("XboxGames") + " " + xbox(@"Games\Xbox"), @"XboxGames Games\Xbox", "Xbox folder");
+            foreach (string bad in new[] { "", @"\\far\share", "//far/share", @"\Windows", @"C:\Windows", "C:Windows", @"\\?\UNC\far\share", @"..\other", @"a\..\..\other", "a|b", new string('x', 3000) }) Is(xbox(bad), null, "no Xbox folder from " + (bad.Length > 99 ? "a long file" : bad));
+        }
+        finally { Directory.Delete(dir, true); }
+        Is(Shops.EaProgram("<game><launcher><filePath>[HKEY_LOCAL_MACHINE\\SOFTWARE\\EA\\Install Dir]//far/share/game.exe</filePath></launcher></game>", "C:\\EA\\Game"), null, "no EA program on another PC");
         Is(Shops.IconOf("\"C:\\Game\\game.exe\",0"), "C:\\Game\\game.exe", "icon with a number");
     }
 
@@ -351,6 +367,239 @@ static class Tests
             Is(BarFolder.Newest(dir, 2).Count, 2, "no more than there is room for");
         }
         finally { Directory.Delete(dir, true); }
+    }
+    // Files in the app menu, with made-up ones. The index of Windows itself is tried in .work, as it is different on every PC.
+    static void FilesByName()
+    {
+        Func<string, string> words = q => string.Join(",", FileSearch.Words(q));
+        Is(words("annual report-2026.pdf"), "annual,report,2026,pdf", "words as the index cuts them");
+        Is(words("my_file c++ 50%"), "my,file,c,50", "signs fall away");
+        Is(words("a'b\"c*d%e_f[g]h;--"), "a,b,c,d,e,f,g,h", "nothing that means something in a question");
+        Is(words(" ' \" * % ") + words("") + words("!?"), "", "no words at all");
+        Is(words("blåbær 日本 हिन्दी"), "blåbær,日本,हिन्दी", "words in other languages stay whole");
+        Is(words("bla\u030abær"), "blåbær", "a letter in two parts becomes one");
+        Is(FileSearch.Words(new string('a', 500))[0].Length + " " + FileSearch.Words(string.Join(" ", Enumerable.Repeat("a", 99))).Count, "60 8", "not endless");
+        Is(FileSearch.Question(FileSearch.Words("re'p x"), false).Contains("CONTAINS(System.FileName, '\"re*\" AND \"p*\" AND \"x*\"')"), true, "the question");
+        Is(FileSearch.Question(FileSearch.Words("ph%o"), true).Contains("System.FileName LIKE '%ph%' AND System.FileName LIKE '%o%'"), true, "the question for the middle of words");
+        Is(FileSearch.PathOf("file:C:/Users/me/My file's #1 100%.txt"), "C:\\Users\\me\\My file's #1 100%.txt", "where it is");
+        Is(FileSearch.PathOf("file:///D:/a") + " " + FileSearch.PathOf("file://pc/share/a") + " " + (FileSearch.PathOf("mapi://x") ?? FileSearch.PathOf(null) ?? "none"), "D:\\a \\\\pc\\share\\a none", "other ways to write it");
+
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        foreach (string p in new[] { windows + "\\notepad.exe", "C:\\Users\\me\\AppData\\Local\\x.txt", "C:\\Users\\me\\.config\\x.txt", "D:\\web\\node_modules\\x\\readme.md", "D:\\$RECYCLE.BIN\\x.txt", "C:\\a\\~$letter.docx", "C:\\a\\film.mkv.part" }) Is(FileSearch.Clutter(p, 0), true, "not for people: " + p);
+        foreach (string p in new[] { "C:\\Users\\me\\Documents\\x.txt", "D:\\Appdata notes.txt", "C:\\a\\~x.txt", "C:\\a\\b.partial notes.txt", windows + " notes\\x.txt", "D:\\x" }) Is(FileSearch.Clutter(p, 0), false, "for people: " + p);
+        Is(FileSearch.Clutter("C:\\a\\x.txt", FileAttributes.Hidden) && FileSearch.Clutter("C:\\a\\x.txt", FileAttributes.System | FileAttributes.Archive), true, "hidden ones");
+
+        var day = new DateTime(2026, 1, 1);
+        Func<string, int, FileSearch.Hit> hit = (path, age) => new FileSearch.Hit { Path = path.TrimEnd('\\'), Name = Path.GetFileName(path.TrimEnd('\\')), Folder = path.EndsWith("\\"), Changed = day.AddDays(-age) };
+        Func<string, string, string> best = (query, all) => string.Join(" ", FileSearch.Best(all.Split(' ').Select((p, i) => hit("C:\\x\\" + p.Replace('+', ' '), i)), query).Select(h => h.Name.Replace(' ', '+')));
+        Is(best("rep", "old+report.pdf report.pdf unreported.txt"), "report.pdf old+report.pdf unreported.txt", "the one that begins with it first");
+        Is(best("rep", "rep2.pdf rep1.pdf Reports\\"), "rep2.pdf rep1.pdf Reports", "then the newest");
+        Is(best("rep", "rep.exe rep.xyz rep.pdf rep.lnk"), "rep.pdf rep.exe rep.xyz rep.lnk", "programs last, and with them what is not known");
+        Is(best("rep", "report.json my+report.docx"), "my+report.docx report.json", "a letter before a file of a program");
+        Is(best("my file", "my_file.txt"), "my_file.txt", "_ is a space"); Is(FileSearch.Fit("my_file.txt", "file"), 1, "and begins a word");
+        Is(FileSearch.Best(new[] { hit("C:\\x\\a.txt", 1), hit("c:\\X\\A.txt", 1) }, "a").Count, 1, "once each");
+        Is(FileSearch.Best(Enumerable.Range(0, 99).Select(i => hit("C:\\x\\a" + i + ".txt", i)), "a").Count < 20, true, "not all of them");
+        Is(FileSearch.Best(FileSearch.Places().Keys.Select(p => hit(p + "\\", 1)), "d").Count, 0, "Documents and the like are in the menu already");
+        Is(FileSearch.Shown(hit("C:\\x\\Game.lnk", 0)) + FileSearch.Shown(hit("C:\\x\\a.txt", 0)) + FileSearch.Shown(hit("C:\\x\\x.lnk\\", 0)), "Gamea.txtx.lnk", "the ending of a shortcut does not show");
+        Is(FileSearch.Shown(hit("C:\\x\\Bill.pdf.lnk", 0)), "Bill.pdf.lnk", "but a shortcut never looks like a bill");
+        Is(string.Join(" ", new[] { "a.lnk", "a.pdf.url", "a.js", "a.EXE", "a.pdf", "a", "a\\" }.Select(n => ((int)FileSearch.Glyph(hit("C:\\x\\" + n, 0))[0]).ToString("X"))), "E74C E74C E74C E74C E8A5 E8A5 E8B7", "what runs has the sign of a program");
+        string own = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Is(FileSearch.Clutter(own + "\\Documents\\x.txt", 0) + " " + FileSearch.Clutter(own + "\\AppData\\x.txt", 0) + " " + FileSearch.Clutter(own + "\\.ssh\\x.txt", 0), "False True True", "the person's own folder");
+
+        var places = new Dictionary<string, string> { { "C:\\Users\\me\\Documents", "Dokumenter" }, { "C:\\Users\\me\\Documents\\Pictures", "Bilder" } };
+        Func<string, string> where = p => FileSearch.Where(p, places, "C:\\Users\\me");
+        Is(where("C:\\Users\\me\\Documents\\a.txt") + "|" + where("c:\\users\\me\\documents\\Taxes\\2025\\a.txt"), "Dokumenter|Dokumenter \u203a Taxes \u203a 2025", "in the words of Windows");
+        Is(where("C:\\Users\\me\\Documents\\Pictures\\a.png") + "|" + where("C:\\Users\\me\\Documents2\\a.txt"), "Bilder|Documents2", "the nearest one");
+        Is(where("D:\\a.txt") + "|" + where("D:\\x\\a.txt") + "|" + where("C:\\Users\\me\\a.txt") + "|" + where("\\\\pc\\share\\a.txt"), "D:|D: \u203a x|C: \u203a Users \u203a me|pc \u203a share", "elsewhere");
+
+        string dir = Path.Combine(Path.GetTempPath(), "kbhome-files-" + System.Diagnostics.Process.GetCurrentProcess().Id);
+        Directory.CreateDirectory(Path.Combine(dir, "in", "deep")); Directory.CreateDirectory(Path.Combine(dir, ".git"));
+        try
+        {
+            foreach (string f in new[] { "a.txt", "half.crdownload", "secret.txt", ".git\\b.txt", "in\\c.txt", "in\\deep\\æøå 日本.txt" }) File.WriteAllText(Path.Combine(dir, f), "");
+            File.SetAttributes(Path.Combine(dir, "secret.txt"), FileAttributes.Hidden);
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c mklink /J \"" + Path.Combine(dir, "in", "ring") + "\" \"" + dir + "\"") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })) p.WaitForExit();
+            Is(Directory.Exists(Path.Combine(dir, "in", "ring", "in")), true, "a folder that leads back");
+            Func<string[], int, Func<bool>, string> walk = (from, most, stop) => string.Join(" ", FileSearch.Walk(from, most, TimeSpan.FromSeconds(9), stop).Select(h => h.Path.Substring(dir.Length + 1).Replace(' ', '+')).OrderBy(n => n, StringComparer.Ordinal));
+            string all = "a.txt in in\\c.txt in\\deep in\\deep\\æøå+日本.txt in\\ring";
+            Is(walk(new[] { dir }, 999, () => false), all, "read without the index");
+            Is(walk(new[] { dir, Path.Combine(dir, "in"), Path.Combine(dir, "none") }, 999, () => false).Split(' ').Distinct().Count(), 6, "also with one folder in another, and one that is gone");
+            Is(walk(new[] { dir }, 2, () => false).Split(' ').Length + " " + walk(new[] { dir }, 999, () => true).Length, "2 0", "stops at the limit, and when the menu closes");
+            Directory.Delete(Path.Combine(dir, "in", "ring"));   // only the sign that leads back
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] static extern bool AssocIsDangerous(string ending);
+
+    // What a file may do when it is opened, and how its name is written.
+    static void WhatMayRun()
+    {
+        // What Windows itself calls dangerous is never taken for harmless here.
+        foreach (string list in new[] { "known", "texts" })
+        {
+            object all = Get(typeof(FileKind), null, list);
+            foreach (string e in all is Dictionary<string, string> ? ((Dictionary<string, string>)all).Keys : (IEnumerable<string>)all) Is(AssocIsDangerous(e), false, e + " is harmless to Windows as well");
+        }
+        foreach (string e in "exe com scr pif bat cmd ps1 psm1 vbs vbe js jse wsf wsh hta msi msp mst msc cpl reg lnk url jar py pyw rb pl sh appref-ms application appx msix appinstaller msixbundle settingcontent-ms library-ms search-ms searchconnector-ms iqy slk rdp chm hlp inf scf website gadget diagcab theme themepack iso img vhd vhdx docm xlsm pptm dotm xlam one ahk xll sct wsc ps1xml rgs printerexport dll sys xyz EXE Scr".Split(' '))
+            Is(FileKind.MayRun("a." + e) + FileKind.Sign("a." + e), "True" + FileKind.Program, "." + e + " may run");
+        foreach (string name in new[] { "a.pdf.exe", "evil.exe.", "evil.exe ", "a.pdf ", "a.txt.lnk" }) Is(FileKind.MayRun(name), true, "\u201c" + name + "\u201d may run");
+        foreach (string e in "pdf docx xlsx pptx txt jpg PNG mp3 m3u mkv zip 7z html blend psd ai kra stl step dwg f3d prproj als flp aup3 ttf epub json ini cs log".Split(' ')) Is(FileKind.MayRun("a." + e), false, "." + e + " opens as before");
+        Is(FileKind.MayRun("README") || FileKind.MayRun(""), false, "Windows asks what to open it with");
+
+        Is(FileKind.Shown("Bill \u202Efdp.exe") + FileKind.Shown("a\u200Eb\u200Fc\u2066d\u2067e\u2068f\u2069g\u202Ah\u202Bi\u202Cj\u202Dk\u061Cl"), "Bill fdp.exeabcdefghijkl", "no sign that turns a name around");
+        Is(FileKind.Shown("blåbær 日本 हिन्दी ‍👨‍👩‍👧.pdf"), "blåbær 日本 हिन्दी ‍👨‍👩‍👧.pdf", "other languages stay whole");
+        string cut = FileKind.Shown("Invoice for the holiday in the mountains 2026.pdf.exe", 40);
+        Is(cut.Length + cut.Substring(cut.Length - 8), "40.pdf.exe", "the ending is still there when a name is cut: " + cut);
+        foreach (string name in new[] { string.Concat(Enumerable.Repeat("😀", 40)) + ".txt", "x" + string.Concat(Enumerable.Repeat("😀", 40)), new string('a', 90) + "." + new string('b', 90), "Well. " + new string('c', 90) })
+            for (int most = 34; most < 42; most++)
+            {
+                string shown = FileKind.Shown(name, most);
+                Is(shown.Length <= most && shown.Length > most - 3 && !shown.Where((c, i) => char.IsHighSurrogate(c) && (i + 1 == shown.Length || !char.IsLowSurrogate(shown[i + 1])) || char.IsLowSurrogate(c) && (i == 0 || !char.IsHighSurrogate(shown[i - 1]))).Any(), true, "cut to " + most + ": " + shown);
+            }
+        Is(FileKind.Shown("short.txt", 40), "short.txt", "a short one stays whole");
+
+        // A shortcut the person has on the desktop opens. One in another folder, or from the web, is shown first.
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(Path.Combine(dir, "Downloads"));
+        try
+        {
+            Func<string, FileSearch.Hit> hit = name => { File.WriteAllText(Path.Combine(dir, name), "x"); return new FileSearch.Hit { Path = Path.Combine(dir, name), Name = Path.GetFileName(name) }; };
+            Func<FileSearch.Hit, bool> opens = h => { h.Own = FileSearch.OnDesktop(h, @"C:\none", dir); return FileSearch.Opens(h); };
+            Is(opens(hit("Game.lnk")) + " " + opens(hit("Shop.url")) + " " + opens(hit(@"Downloads\Game.lnk")) + " " + opens(hit("tool.exe")) + " " + opens(hit("list.txt")), "True True False False True", "what a press opens at once");
+            FileSearch.Hit web = hit("Prize.lnk");
+            using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/c echo [ZoneTransfer]> \"" + web.Path + ":Zone.Identifier\"") { UseShellExecute = false, CreateNoWindow = true })) p.WaitForExit();
+            Is(opens(web), false, "a shortcut from the web, saved on the desktop");
+            Is(FileSearch.Opens(new FileSearch.Hit { Path = @"C:\x\a.exe", Name = "a.exe", Folder = true }), true, "a folder with such a name is a folder");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    // Texts, files and answers from others: they never lead to another PC, and never take all the memory or time there is.
+    static void FromOthers()
+    {
+        foreach (string bad in new[] { null, "", @"\\far\share\a.png", "//far/a.png", @"\a.png", @"C:\a.png", "C:a.png", @"..\a.png", @"x\..\..\a.png", "x/../../a.png", "a\0.png", "http://far/a.png" }) Is(Files.Inside(@"D:\game", bad), null, "no file from " + bad);
+        Is(Files.Inside(@"D:\game", @"art\logo.png") + Files.Inside(@"D:\game", "logo..big.png"), @"D:\game\art\logo.pngD:\game\logo..big.png", "a file inside");
+
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()), before = (string)Get(typeof(Wallpapers), null, "workshop");
+        Directory.CreateDirectory(Path.Combine(dir, "looks")); Directory.CreateDirectory(Path.Combine(dir, "77"));
+        try
+        {
+            Look.Load(dir);
+            string small = "{\"accent\":\"Teal\",\"title\":\"Sea\"}", large = "{\"accent\":\"Teal\",\"title\":\"Sea\",\"x\":" + new string(' ', 9000000) + "1}";
+            Func<string, string> look = text => { File.WriteAllText(Path.Combine(dir, "looks", "one.json"), text); return Look.Read("one", true) == null ? "not read" : "read"; };
+            Is(look(small) + ", " + look(large), "read, not read", "a saved look without end");
+            Put(typeof(Wallpapers), null, "workshop", dir);
+            Func<string, string> title = text => { File.WriteAllText(Path.Combine(dir, "77", "project.json"), text); try { return (string)typeof(Wallpapers).GetMethod("Name", Within).Invoke(null, new object[] { "77" }); } catch (System.Reflection.TargetInvocationException e) { return e.InnerException.GetType().Name; } };
+            Is(title(small) + ", " + title(large), "Sea, InvalidDataException", "a wallpaper's own words without end");
+            File.WriteAllText(Path.Combine(dir, "copy.json"), new string(' ', 2000001));
+            string said = ""; try { Copies.Read(Path.Combine(dir, "copy.json")); } catch (Exception e) { said = e.Message; }
+            Is(said, "That file is not a copy from KB.Home", "a copy without end");
+        }
+        finally { Put(typeof(Wallpapers), null, "workshop", before); Look.Load(Path.GetTempPath() + Guid.NewGuid()); Directory.Delete(dir, true); }
+
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        foreach (string tool in new[] { "taskmgr.exe", "shutdown.exe", "control.exe", "explorer.exe" }) Is(Ui.Tool(tool).StartsWith(windows + "\\", StringComparison.OrdinalIgnoreCase) && File.Exists(Ui.Tool(tool)), true, tool + " by its full path");
+        foreach (string other in new[] { "no-such-program.exe", @"C:\x\a.exe", @"x\taskmgr.exe", "ms-settings:display", "shell:Downloads", "steam://rungameid/1", "taskmgr" }) Is(Ui.Tool(other), other, other + " stays as it is");
+
+        Is(WeatherWidget.Address("Bergen|60.39|-5.32", false).Contains("latitude=60.39&longitude=-5.32&current="), true, "where the weather is asked for");
+        Is(WeatherWidget.Address("x|1&a=b#|2 /?", false).Contains("latitude=1%26a%3Db%23&longitude=2%20%2F%3F&current="), true, "a place from someone else adds nothing to the question");
+    }
+
+    // What the app menu does with them. The last of all, as the home screen it makes goes on listening to what other tests change.
+    static void FilesInTheMenu()
+    {
+        const System.Reflection.BindingFlags mine = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance, shared = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static;
+        string dir = Path.Combine(Path.GetTempPath(), "kbhome-filemenu-" + System.Diagnostics.Process.GetCurrentProcess().Id);
+        Directory.CreateDirectory(dir); Look.Load(dir);
+        var apps = typeof(AppEntry).GetField("startApps", shared); object before = apps.GetValue(null);
+        var source = FileSearch.Source;
+        try
+        {
+            apps.SetValue(null, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Paint", @"C:\none\paint.exe" }, { "Notes", @"C:\none\notes.exe" } });
+            System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+            FileSearch.AtOnce = true;
+            var menu = new AppsWindow(new HomeWindow(dir, 1920, 1080));
+            typeof(AppsWindow).GetMethod("Shape", mine).Invoke(menu, null); menu.Fill();
+            Func<string, object> field = name => typeof(AppsWindow).GetField(name, mine).GetValue(menu);
+            Func<object, string, string> of = (tile, name) => tile == null ? "none" : (string)tile.GetType().GetField(name).GetValue(tile);
+            Func<string> rows = () => string.Join(",", ((System.Collections.IEnumerable)field("shown")).Cast<object>().Where(t => of(t, "File") != null).Select(t => of(t, "Name")));
+            Func<string> order = () => string.Join(",", ((System.Collections.IEnumerable)field("shown")).Cast<object>().Select(t => of(t, "Name")).Where(n => !n.Contains(": ")));   // without the settings
+            Func<string> chosen = () => of(field("chosen"), "Name");
+            Func<string> line = () => ((TextBlock)field("hint")).Text;
+            Action<int, int> move = (x, y) => typeof(AppsWindow).GetMethod("Move", mine).Invoke(menu, new object[] { x, y });
+            ((TextBlock)field("hint")).Text = "Type to search    Arrows to choose    Enter to open    Esc to close";
+            var asked = new List<string>();
+            Func<string, FileSearch.Hit> hit = name => new FileSearch.Hit { Path = "C:\\x\\" + name, Name = name, Where = "x" };
+            string[] lies = { "Paint plan.docx", "Paint.lnk", "holiday.jpg", "holiday plan.docx", "Holiday.lnk" };
+            FileSearch.Source = delegate(string q, bool inside)
+            {
+                lock (asked) asked.Add(q + (inside ? "+" : ""));
+                return new FileSearch.Answer { Hits = lies.Where(n => n.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0).Select(hit).ToList() };
+            };
+            menu.Type("pai");
+            Is(order(), "Paint,Paint plan.docx,Search in Explorer,Search with Google", "files stand between the apps and what is always last");
+            Is(chosen() + " " + line().Contains("Ctrl"), "Paint False", "an app that fits is still the first");
+            menu.Type("hol");
+            Is(rows() + " > " + chosen(), "holiday.jpg,holiday plan.docx,Holiday > holiday.jpg", "with no app, the first file is the one that Enter opens");
+            Is(line().Contains("Ctrl+Enter"), true, "and the line at the bottom says what can be done");
+            // What may run is shown in its folder first, and the row says so. A document, and a shortcut on the desktop, open.
+            Func<string, object> row = name => ((System.Collections.IEnumerable)field("shown")).Cast<object>().Single(t => of(t, "File") != null && of(t, "Name") == name);
+            Func<object, string, object> part = (tile, name) => tile.GetType().GetField(name).GetValue(tile);
+            Func<DependencyObject, IEnumerable<string>> texts = null;
+            texts = o => (o is TextBlock ? new[] { ((TextBlock)o).Text } : new string[0]).Concat(LogicalTreeHelper.GetChildren(o).OfType<DependencyObject>().SelectMany(texts));
+            Func<string, string> words = name => string.Join("|", texts((DependencyObject)part(row(name), "Box")));
+            Func<string, bool> opens = name => part(row(name), "Run") == part(row(name), "Open");
+            Is(opens("holiday plan.docx") + words("holiday plan.docx"), "True" + FileKind.Plain + "|.docx|holiday plan|x", "a document opens, and its ending is a part of its own");
+            Is(opens("Holiday") + words("Holiday"), "False" + FileKind.Program + "||Holiday|A press shows it in x", "a shortcut found somewhere shows its folder");
+            typeof(AppsWindow).GetMethod("Choose", mine).Invoke(menu, new object[] { row("Holiday"), false });
+            Is(line().StartsWith("Enter to show where it is"), true, "and the line at the bottom says so");
+            var plain = FileSearch.Source;
+            FileSearch.Source = (q, inside) => new FileSearch.Answer { Hits = new List<FileSearch.Hit> { new FileSearch.Hit { Path = "C:\\x\\Trip.lnk", Name = "Trip.lnk", Where = "Desktop", Own = true }, new FileSearch.Hit { Path = "C:\\x\\Trip \u202Efdp.exe", Name = "Trip \u202Efdp.exe", Where = "" } } };
+            menu.Type("trip");
+            Is(opens("Trip") + words("Trip"), "True" + FileKind.Program + "||Trip|Desktop", "a shortcut on the desktop opens");
+            Is(opens("Trip fdp.exe") + words("Trip fdp.exe"), "False" + FileKind.Program + "|.exe|Trip fdp|A press shows where it is", "a program that calls itself a document");
+            FileSearch.Source = plain;
+            menu.Type("h"); Is(rows() + line().Contains("Ctrl"), "False", "one letter is too little");
+            menu.Type("2+2"); Is(rows(), "", "a sum is not a file");
+            menu.Type("holiday"); menu.Type(""); Is(rows() + ((List<FileSearch.Hit>)field("files")).Count, "0", "nothing left of it in the list of apps");
+            asked.Clear(); Look.Set("menuFiles", false); menu.Type("holiday");
+            Is(rows() + asked.Count + order(), "0Search files,Search with Google", "switched off, it is as before and nothing is asked"); Look.Set("menuFiles", true);
+            foreach (string view in new[] { "Tiles", "List", "Cards" }) { Look.Set("menuView", view); typeof(AppsWindow).GetMethod("Shape", mine).Invoke(menu, null); menu.Fill(); menu.Type(""); menu.Type("hol"); Is(rows().Split(',').Length, 3, "as " + view); }
+            Is(Look.Menus.All(m => !m.Value.ContainsKey("menuFiles")) && Look.Standard["menuFiles"].Equals(true), true, "a ready-made menu leaves it alone");
+
+            // Now as it is in use: the answers come later, and from other threads.
+            Action<int> wait = ms => { var frame = new System.Windows.Threading.DispatcherFrame(); var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(ms) }; t.Tick += delegate { t.Stop(); frame.Continue = false; }; t.Start(); System.Windows.Threading.Dispatcher.PushFrame(frame); };
+            FileSearch.AtOnce = false;
+            menu.Type(""); asked.Clear();
+            bool slow = true;
+            FileSearch.Source = delegate(string q, bool inside)
+            {
+                lock (asked) asked.Add(q + (inside ? "+" : ""));
+                System.Threading.Thread.Sleep(inside ? 1200 : slow ? 150 : 1);
+                return new FileSearch.Answer { Off = q == "offline", Hits = (inside ? new[] { "myHoliday.txt" } : new string[0]).Concat(lies).Where(n => n.IndexOf(q.Trim('+'), StringComparison.OrdinalIgnoreCase) >= 0).Select(hit).ToList() };
+            };
+            menu.Type("ho"); menu.Type("hol"); menu.Type("holi"); menu.Type("holid");
+            Is(chosen() + rows(), "Search in Explorer", "before the answer");
+            wait(500);
+            Is(string.Join(" ", asked.Take(2)), "ho holid", "what was typed in between is not asked for"); Is(rows() + " > " + chosen(), "holiday.jpg,holiday plan.docx,Holiday > holiday.jpg", "the answer to the last one");
+            move(1, 0); string at = chosen(); Is(at != "holiday.jpg", true, "the mark moves");
+            menu.Type("holida"); Is(rows(), "holiday.jpg,holiday plan.docx,Holiday", "those that still fit stay while it is asked");
+            wait(100); menu.Type("holiday p"); wait(400); Is(rows() + " " + asked.Contains("holiday p"), "holiday plan.docx True", "the slow look into words holds nothing up");
+            menu.Type("holiday"); wait(400); move(1, 0); at = chosen(); wait(2800);
+            Is(rows().Contains("myHoliday.txt") + " " + (chosen() == at), "True True", "more come, and a mark that was moved stays");
+            menu.Type("holi"); wait(20); menu.Type(""); wait(400); Is(rows(), "", "an answer that comes too late is not shown"); wait(1600); Is(rows(), "", "the slow one neither");
+            menu.Type("offline"); wait(400); Is(line().Contains("does not answer") + " " + chosen(), "True Search in Explorer", "says so when the index is off");
+            lock (asked) Is(asked.Contains("offline+"), false, "and does not read it all again"); menu.Type(""); Is(line().Contains("does not answer"), false, "only while searching");
+            // A slow look that came to nothing takes nothing away, and what it finds comes below the rest.
+            FileSearch.Source = (q, inside) => new FileSearch.Answer { Hits = inside ? q == "zqlate" ? new List<FileSearch.Hit>() : new List<FileSearch.Hit> { hit("a first.txt"), hit("TWO.txt") } : new List<FileSearch.Hit> { hit("two.txt") } };
+            menu.Type("zqlate"); wait(700); Is(rows() + " > " + chosen(), "two.txt > two.txt", "nothing more was found");
+            menu.Type("zqmore"); wait(700); Is(rows() + " > " + chosen(), "two.txt,a first.txt > two.txt", "more was found");
+            // The list of apps may be read again after the menu has closed, with the last words still in the field.
+            asked.Clear(); FileSearch.Source = delegate(string q, bool inside) { lock (asked) asked.Add(q); return new FileSearch.Answer(); };
+            typeof(AppsWindow).GetField("closed", mine).SetValue(menu, true); menu.Type("holiday"); wait(500); Is(asked.Count, 0, "nothing is looked for while it is closed");
+            }
+        finally { FileSearch.AtOnce = false; FileSearch.Source = source; apps.SetValue(null, before); Directory.Delete(dir, true); }
     }
     static void Voices()
     {
@@ -1149,12 +1398,624 @@ static class Tests
         finally { silent.Stop(); }
     }
 
+    const System.Reflection.BindingFlags Within = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance;
+    static object Get(Type t, object o, string field) { return t.GetField(field, Within).GetValue(o); }
+    static void Put(Type t, object o, string field, object value) { t.GetField(field, Within).SetValue(o, value); }
+
+    // The screens of a PC, with what each of them shows.
+    class Screenful : Native.IDesktopWallpaper
+    {
+        public readonly List<string> Shown = new List<string>();
+        public int Away = -1;       // one that is remembered but not connected
+        public int Refuses = -1;
+        static int Number(string id) { return int.Parse(id.Substring(1)); }
+        public void SetWallpaper(string id, string file) { if (id == null) { for (int i = 0; i < Shown.Count; i++) Shown[i] = file; return; } if (Number(id) == Refuses) throw new InvalidOperationException("no"); Shown[Number(id)] = file; }
+        public string GetWallpaper(string id) { return Shown[Number(id)]; }
+        public string GetMonitorDevicePathAt(uint i) { return "m" + i; }
+        public uint GetMonitorDevicePathCount() { return (uint)Shown.Count; }
+        public int GetMonitorRECT(string id, out Native.RECT r) { r = new Native.RECT(); return Number(id) == Away ? 1 : 0; }
+        public void SetBackgroundColor(uint color) { }
+        public uint GetBackgroundColor() { return 0; }
+        public void SetPosition(int position) { }
+    }
+
+    // Taking KB.Home away brings back what each screen showed before, and leaves what was chosen since.
+    static void OldPictures()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()), backup = Path.Combine(dir, "backup"), list = Path.Combine(backup, "screens.txt");
+        string own = Path.Combine(dir, "wallpaper.png"), a = Path.Combine(backup, "screen0.jpg"), b = Path.Combine(backup, "screen1.jpg"), mine = Path.Combine(dir, "mine.jpg");
+        Directory.CreateDirectory(backup);
+        try
+        {
+            foreach (string file in new[] { own, a, b, mine }) File.WriteAllText(file, "x");
+            Func<string[], int, int, string> after = (shown, away, refuses) =>
+            {
+                var pc = new Screenful { Away = away, Refuses = refuses }; pc.Shown.AddRange(shown);
+                bool plain = false; string error = "";
+                try { Program.OldWallpaper(pc, dir, delegate { plain = true; }); } catch (InvalidOperationException) { error = " error"; }
+                return string.Join(",", pc.Shown.Select(s => Path.GetFileName(s))) + (plain ? " plain" : "") + error;
+            };
+            File.WriteAllLines(list, new[] { "m0|" + a, "m1|" + b });
+            Is(after(new[] { own, own }, -1, -1), "screen0.jpg,screen1.jpg", "each screen gets its own picture back");
+            Is(after(new[] { own.ToUpperInvariant(), mine }, -1, -1), "screen0.jpg,mine.jpg", "what was chosen since stays");
+            Is(after(new[] { own, own, own }, -1, -1), "screen0.jpg,screen1.jpg,screen0.jpg", "a screen that came later");
+            Is(after(new[] { own, "" }, -1, -1), "screen0.jpg,", "a colour that was chosen since");
+            File.WriteAllLines(list, new[] { @"m0|D:\another place\backup\screen0.jpg", @"m1|D:\another place\backup\gone.jpg", "half a line" });
+            Is(after(new[] { @"D:\another place\wallpaper.png", own }, -1, -1), "screen0.jpg,screen0.jpg", "after the folder was moved");
+            File.WriteAllLines(list, new[] { "m0|" + mine });
+            Is(after(new[] { own }, -1, -1), "mine.jpg", "a picture that could not be copied is used where it lies");
+            File.WriteAllLines(list, new string[0]);
+            Is(after(new[] { own, own }, -1, -1), "wallpaper.png,wallpaper.png plain", "only a colour before");
+            Is(after(new[] { own, mine }, -1, -1), "wallpaper.png,mine.jpg", "never takes away someone's own picture");
+            Is(after(new[] { own, mine }, 1, -1), "wallpaper.png,mine.jpg plain", "a screen that is not connected does not count");
+            File.Delete(list);
+            Is(after(new[] { own }, -1, -1), "wallpaper.png plain", "nothing was ever kept"); Is(after(new[] { mine }, -1, -1), "mine.jpg", "nothing to do");
+            File.WriteAllLines(list, new[] { "m0|" + a, "m1|" + b });
+            Is(after(new[] { own, own }, -1, 1), "screen0.jpg,wallpaper.png error", "an error is told"); Is(after(new[] { own, own }, 1, 1), "screen0.jpg,wallpaper.png", "but not one of a screen that is not there");
+        }
+        finally { Directory.Delete(dir, true); }
+        Is(Desktop.SwitchedOff(new byte[] { 3, 0, 0, 0 }) && Desktop.SwitchedOff(new byte[] { 7 }), true, "switched off in Windows");
+        Is(Desktop.SwitchedOff(new byte[] { 2, 0, 0, 0 }) || Desktop.SwitchedOff(new byte[] { 6 }) || Desktop.SwitchedOff(null) || Desktop.SwitchedOff(new byte[0]) || Desktop.SwitchedOff("text"), false, "switched on, or never touched");
+    }
+
+    // Setting the desktop up, putting it back, and what setup.ps1 and uninstall.ps1 make of it. Only the rules in those two are tried
+    // here, on folders made for it: neither is run, and the screens and icons are made up.
+    static void Installing()
+    {
+        string all = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()), mine = Path.Combine(all, "beach.jpg"), other = Path.Combine(all, "hills.jpg");
+        Directory.CreateDirectory(all);
+        try
+        {
+            File.WriteAllText(mine, "beach"); File.WriteAllText(other, "hills");
+            Func<string, string> make = name => { string d = Path.Combine(all, name); Directory.CreateDirectory(d); File.WriteAllText(Path.Combine(d, "wallpaper.png"), "dark"); return d; };
+            Func<string, string[], Action, string> apply = (d, shown, hide) =>
+            {
+                var pc = new Screenful(); pc.Shown.AddRange(shown); string says = "";
+                try { Program.Apply(pc, d, true, false, hide ?? delegate { says = "icons away"; }); } catch (InvalidOperationException) { says = "stopped"; }
+                return says + " " + string.Join(",", pc.Shown.Select(Path.GetFileName));
+            };
+            Func<string, string> backup = d => string.Join(" ", Directory.GetFiles(Path.Combine(d, "backup")).Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal));
+            Func<string, string> list = d => string.Join(" ", File.ReadAllLines(Path.Combine(d, "backup", "screens.txt")).Select(l => l.Split('|')[0] + "=" + File.ReadAllText(l.Split('|')[1])));
+            Action fails = delegate { throw new InvalidOperationException("no"); };
+
+            make("new");
+            string used = make("used");
+            Is(apply(used, new[] { mine, "" }, null), "icons away wallpaper.png,wallpaper.png", "a new PC");
+            Is(backup(used) + " " + list(used), "screen0.jpg screens.txt m0=beach", "what is kept of it");
+            File.WriteAllText(Path.Combine(used, "apps.txt"), "");
+
+            // It stops halfway, and the setup is run once more.
+            string halfway = make("halfway");
+            Is(apply(halfway, new[] { mine }, fails), "stopped wallpaper.png", "Windows refuses to hide the icons");
+            Is(backup(halfway), "screen0.jpg screens.txt unfinished", "that is noted");
+            string twice = make("twice"), own = Path.Combine(twice, "wallpaper.png"); apply(twice, new[] { mine }, fails);
+            Is(apply(twice, new[] { own }, null) + " " + backup(twice) + " " + list(twice), "icons away wallpaper.png screen0.jpg screens.txt m0=beach", "the second time finishes it, and the old picture is still the one from before");
+            // Started by hand instead: then the icons go away, and it is in use from there on.
+            string byHand = make("by hand"); apply(byHand, new[] { mine }, fails); int hidden = 0;
+            Program.InUse(byHand, delegate { hidden++; }); File.WriteAllText(Path.Combine(byHand, "guide"), ""); Program.InUse(byHand, delegate { hidden++; });
+            Is(hidden + " " + backup(byHand), "1 screen0.jpg screens.txt", "started by hand after it stopped halfway");
+
+            // From before there were such notes: long in use, and stopped halfway.
+            foreach (string sign in new[] { "apps.txt", "guide", "look.json", "start.profile" })
+            {
+                string old = make("old " + sign); Directory.CreateDirectory(Path.Combine(old, "backup")); File.WriteAllText(Path.Combine(old, "backup", "screens.txt"), ""); File.WriteAllText(Path.Combine(old, sign), "");
+            }
+            string oldHalf = make("old half"); Directory.CreateDirectory(Path.Combine(oldHalf, "backup")); File.WriteAllText(Path.Combine(oldHalf, "backup", "screens.txt"), "");
+
+            // Everything put back, and installed again over a folder that stayed.
+            string undone = make("undone"); apply(undone, new[] { mine }, null); File.WriteAllText(Path.Combine(undone, "apps.txt"), "");
+            int steps = 0; Program.Undo(undone, delegate { steps++; }, delegate { steps++; });
+            Is(steps + " " + backup(undone), "2 screen0.jpg screens.txt undone", "everything was put back");
+            string again = make("again"); apply(again, new[] { mine }, null); Program.Undo(again);
+            Is(apply(again, new[] { other }, null) + " " + backup(again) + " " + list(again) + " " + File.ReadAllText(Path.Combine(again, "backup", "screen0.jpg")), "icons away wallpaper.png screen0-2.jpg screen0.jpg screens.txt m0=hills beach", "what is chosen since is kept, and nothing is written over");
+            string same = make("same"); apply(same, new[] { mine }, null); Program.Undo(same);
+            Is(apply(same, new[] { Path.Combine(same, "backup", "screen0.jpg") }, null) + " " + backup(same) + " " + list(same), "icons away wallpaper.png screen0.jpg screens.txt m0=beach", "the picture that came back from there is kept as it is");
+
+            // Something could not be put back.
+            string stuck = make("stuck"); apply(stuck, new[] { mine }, null); steps = 0; string error = "";
+            try { Program.Undo(stuck, delegate { steps++; }, fails, delegate { steps++; }); } catch (Exception e) { error = e.Message + ": " + e.InnerException.Message; }
+            Is(steps + " " + error + " " + backup(stuck), "2 Not everything could be put back: no screen0.jpg screens.txt", "one step fails, the others are taken, and it is told");
+            foreach (string d in new[] { stuck, make("gone") })
+            {
+                Directory.CreateDirectory(Path.Combine(d, "backup")); Directory.CreateDirectory(Path.Combine(d, "looks"));
+                foreach (string file in new[] { "apps.txt", "error.log", "KB.Home.exe", "notes of someone.txt" }) File.WriteAllText(Path.Combine(d, file), "");
+                File.WriteAllLines(Path.Combine(d, "files.txt"), new[] { "KB.Home.exe", "wallpaper.png", "files.txt" });
+            }
+
+            File.WriteAllText(Path.Combine(twice, "apps.txt"), "");
+            string got = Rules(all, "setup.ps1", "Test-First", string.Join("; ", "new,halfway,undone,old half,used,twice,by hand,old apps.txt,old guide,old look.json,old start.profile".Split(',').Select(n => "'" + n + "=' + (Test-First '" + n + "')")));
+            Is(got, "new=True|halfway=True|undone=True|old half=True|used=False|twice=False|by hand=False|old apps.txt=False|old guide=False|old look.json=False|old start.profile=False", "when the setup sets the desktop up, and when it leaves it alone");
+            got = Rules(all, "uninstall.ps1", "Remove-Own", "Remove-Own 'stuck' $false; Remove-Own 'gone' $true");
+            Func<string, string> left = d => string.Join(" ", Directory.GetFiles(Path.Combine(all, d), "*", SearchOption.AllDirectories).Select(f => f.Substring(Path.Combine(all, d).Length + 1)).OrderBy(n => n, StringComparer.Ordinal));
+            Is(got + left("stuck"), @"backup\screen0.jpg backup\screens.txt error.log notes of someone.txt", "the old wallpaper stays when it could not be put back");
+            Is(left("gone") + Directory.GetDirectories(Path.Combine(all, "gone")).Length, "notes of someone.txt0", "and otherwise everything goes but what is someone's own");
+            Is(Rules(all, "setup.ps1", "Test-First", "Test-First 'stuck'"), "True", "installed again after that");
+            Is(apply(stuck, new[] { Path.Combine(stuck, "wallpaper.png") }, null) + " " + list(stuck), "icons away wallpaper.png m0=beach", "and the old picture is still there");
+        }
+        finally { Directory.Delete(all, true); }
+        int taken = 0; Exception problem = Program.Each(delegate { taken++; }, delegate { throw new InvalidOperationException("first"); }, delegate { throw new InvalidOperationException("second"); }, delegate { taken++; });
+        Is(taken + problem.Message, "2first", "every step is taken, and the first error is the one that counts");
+    }
+
+    // Takes one function out of a script and uses that alone. The script itself is only read.
+    static string Rules(string folder, string script, string function, string use)
+    {
+        string code = "$tree = [Management.Automation.Language.Parser]::ParseFile('" + Path.GetFullPath(@"install\" + script).Replace("'", "''") + "', [ref]$null, [ref]$null); "
+            + "Invoke-Expression $tree.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq '" + function + "' }, $true).Extent.Text; " + use;
+        var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), "-NoProfile -NonInteractive -Command \"" + code + "\"") { UseShellExecute = false, RedirectStandardOutput = true, WorkingDirectory = folder };
+        using (var shell = System.Diagnostics.Process.Start(start)) { string text = shell.StandardOutput.ReadToEnd(); shell.WaitForExit(); return string.Join("|", text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+
+    // Alt+F4, on windows that are never shown here.
+    static void KeptOpen()
+    {
+        int asked = 0;
+        var kept = new Window(); Ui.KeepOpen(kept, delegate { asked++; });
+        IntPtr one = new System.Windows.Interop.WindowInteropHelper(kept).EnsureHandle();
+        var plain = new Window(); IntPtr other = new System.Windows.Interop.WindowInteropHelper(plain).EnsureHandle();
+        foreach (int how in new[] { 0xF060, 0xF063 }) SendMessage(one, 0x0112, (IntPtr)how, IntPtr.Zero);   // Windows uses the last four bits itself
+        SendMessage(other, 0x0112, (IntPtr)0xF060, IntPtr.Zero);
+        Is(IsWindow(one) + " " + asked + " " + IsWindow(other), "True 2 False", "Alt+F4 on a window that is kept, and on another one");
+        kept.Close(); Is(IsWindow(one), false, "it can still be closed by the program");
+        var hook = typeof(DesktopWindow).GetMethod("Hook", Within);
+        Func<int, int, bool> stops = (msg, what) => { var all = new object[] { IntPtr.Zero, msg, (IntPtr)what, IntPtr.Zero, false }; hook.Invoke(null, all); return (bool)all[4]; };
+        Is(stops(0x0112, 0xF060) + " " + stops(0x0112, 0xF120) + " " + stops(0x0010, 0), "True False False", "the desktop stays at Alt+F4, and goes when KB.Home closes it");
+    }
+
+    // An answer from Windows that never comes.
+    class Never : Windows.Foundation.IAsyncOperation<int>
+    {
+        public bool Fails;
+        public Windows.Foundation.AsyncOperationCompletedHandler<int> Completed { get; set; }
+        public int GetResults() { if (Fails) throw new InvalidOperationException("no"); return 5; }
+        public void Cancel() { }
+        public void Close() { }
+        public Exception ErrorCode { get { return null; } }
+        public uint Id { get { return 1; } }
+        public Windows.Foundation.AsyncStatus Status { get { return Windows.Foundation.AsyncStatus.Started; } }
+    }
+
+    static void Waiting()
+    {
+        var never = new Never(); var clock = System.Diagnostics.Stopwatch.StartNew(); string got = "";
+        try { Music.Wait(never, 0.3).Wait(8000); } catch (AggregateException e) { got = e.InnerException.GetType().Name; }
+        Is(got + (clock.Elapsed.TotalSeconds < 5), "TimeoutExceptionTrue", "Windows never answers");
+        never.Completed(never, Windows.Foundation.AsyncStatus.Completed);   // and then does: nothing happens
+        var late = new Never(); var answer = Music.Wait(late, 30); late.Completed(late, Windows.Foundation.AsyncStatus.Completed);
+        Is(answer.Wait(5000) ? answer.Result : 0, 5, "an answer in time");
+        var bad = new Never { Fails = true }; answer = Music.Wait(bad, 30); got = "";
+        try { bad.Completed(bad, Windows.Foundation.AsyncStatus.Completed); } catch (InvalidOperationException) { got = "lost inside Windows "; }
+        try { got += answer.Wait(3000) ? "answer" : "waits for ever"; } catch (AggregateException e) { got += e.InnerException.GetType().Name; }
+        Is(got, "InvalidOperationException", "an answer that turns out to be an error");
+
+        // The copy that reads the Start menu hangs.
+        object apps = Get(typeof(AppEntry), null, "startApps"), read = Get(typeof(AppEntry), null, "startRead"), patience = Get(typeof(AppEntry), null, "patience");
+        bool silent = AppEntry.Silent;
+        var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Paint", @"C:\none\paint.exe" } };
+        Put(typeof(AppEntry), null, "startApps", known); Put(typeof(AppEntry), null, "patience", 700);
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()); Directory.CreateDirectory(dir);
+        var copies = new HashSet<int>(Alike());
+        Environment.SetEnvironmentVariable("KB_TEST_HANGS", "1");
+        try
+        {
+            clock.Restart(); AppEntry.ReadStartMenu(); Is(string.Join(",", AppEntry.StartMenuNames()) + (clock.Elapsed.TotalSeconds < 8), "PaintTrue", "a reader that hangs is stopped, and the old list stays");
+            Is(Alike().Count(c => !copies.Contains(c)), 0, "and does not stay behind");
+            // The rest of it: nothing that someone waits for tries again, and no list is made from nothing.
+            Func<Action, string> quick = run => { clock.Restart(); string said = ""; try { run(); } catch (Exception e) { said = e.Message; } return said + (clock.ElapsedMilliseconds < 350 ? "" : " after waiting"); };
+            Is(quick(delegate { new AppEntry { Label = "New", Target = "app:New one" }.Launch(); }), "The Start menu does not answer. Try again in a while", "an app that is not known while the Start menu does not answer");
+            string row = Path.Combine(dir, "apps.txt"); File.WriteAllText(row, "New | app:New one\r\nPaint | app:Paint\r\n");
+            Put(typeof(AppEntry), null, "startRead", DateTime.MinValue);
+            Is(quick(delegate { Is(string.Join(",", AppEntry.Load(row).Select(a => a.Label)), "New,Paint", "the row is still read"); }) + AppEntry.Lost(row), "1", "an app that is not known in the row");
+            File.Delete(row);
+            Is(AppEntry.Load(row).Count + " " + AppEntry.Lost(row) + " " + new AppList(row).Has("Paint"), "0 0 False", "the row was not made yet");
+            Put(typeof(AppEntry), null, "startApps", null); clock.Restart();
+            try { FirstRun.Write(dir); got = "written"; } catch (Exception e) { got = e.Message; }
+            Is(got + " " + string.Join(",", Directory.GetFiles(dir).Select(Path.GetFileName)), "the Start menu does not answer. It is tried again later. guide", "the first list is not made without an answer");
+            Is(quick(delegate { try { FirstRun.Write(dir); } catch (Exception) { } AppEntry.StartMenuNames(); }), "", "and nothing waits for it again");
+        }
+        finally { Environment.SetEnvironmentVariable("KB_TEST_HANGS", null); }
+        try
+        {
+            Put(typeof(AppEntry), null, "startApps", known); AppEntry.ReadStartMenu();
+            Is(AppEntry.Silent, false, "it answers again");
+            Put(typeof(AppEntry), null, "startApps", known); FirstRun.Write(dir);
+            Is(File.Exists(Path.Combine(dir, "apps.txt")) && File.Exists(Path.Combine(dir, "games.txt")), true, "and then the first lists are made");
+        }
+        finally
+        {
+            Put(typeof(AppEntry), null, "startApps", apps); Put(typeof(AppEntry), null, "startRead", read); Put(typeof(AppEntry), null, "patience", patience); typeof(AppEntry).GetProperty("Silent").SetValue(null, silent, null);
+            Directory.Delete(dir, true);
+        }
+
+        // The kind tells the two clocks apart on every PC. The time alone does not, where they say the same.
+        Load.Read(); var kept = (DateTime)Get(typeof(Load), null, "read");
+        Is(kept.Kind + " " + (Math.Abs((DateTime.UtcNow - kept).TotalMinutes) < 1), "Utc True", "waiting times do not follow summer time");
+    }
+    static IEnumerable<int> Alike() { using (var me = System.Diagnostics.Process.GetCurrentProcess()) return System.Diagnostics.Process.GetProcessesByName(me.ProcessName).Where(p => p.MainModule.FileName == me.MainModule.FileName).Select(p => p.Id).ToList(); }
+
+    // Lets the window's thread go on until something is so, at most so many seconds.
+    static bool Until(Func<bool> so, double seconds = 8)
+    {
+        for (DateTime end = DateTime.UtcNow.AddSeconds(seconds); !so(); System.Threading.Thread.Sleep(10))
+        {
+            if (DateTime.UtcNow > end) return false;
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+        return true;
+    }
+    // Waits for it, and gives "done", what went wrong, or "waits for ever".
+    static string End(Task work, double seconds = 8) { return !Until(() => work.IsCompleted, seconds) ? "waits for ever" : work.IsFaulted ? work.Exception.InnerException.Message : "done"; }
+
+    // Stands in for KB.Setup, on a port of its own. What gives null for a page never answers. The real one is not asked for anything.
+    class Setup : IDisposable
+    {
+        readonly System.Net.Sockets.TcpListener door = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        readonly List<System.Net.Sockets.TcpClient> guests = new List<System.Net.Sockets.TcpClient>();
+        public readonly List<string> Asked = new List<string>();
+        public Func<string, string> Says;
+        public string Address { get { return "http://127.0.0.1:" + ((System.Net.IPEndPoint)door.LocalEndpoint).Port; } }
+        public Setup(Func<string, string> says) { Says = says; door.Start(); new System.Threading.Thread(Work) { IsBackground = true }.Start(); }
+        void Work()
+        {
+            try
+            {
+                while (true)
+                {
+                    var guest = door.AcceptTcpClient(); lock (guests) guests.Add(guest);
+                    System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { Serve(guest.GetStream()); } catch (Exception) { } });
+                }
+            }
+            catch (Exception) { }   // closed
+        }
+        void Serve(Stream s)
+        {
+            while (true)
+            {
+                string head = ""; while (!head.EndsWith("\r\n\r\n")) { int c = s.ReadByte(); if (c < 0) return; head += (char)c; }
+                if (head.IndexOf("100-continue", StringComparison.OrdinalIgnoreCase) > 0) Send(s, "HTTP/1.1 100 Continue\r\n\r\n");
+                var size = System.Text.RegularExpressions.Regex.Match(head, @"Content-Length: (\d+)");
+                string body = ""; for (int left = size.Success ? int.Parse(size.Groups[1].Value) : 0; left > 0; left--) body += (char)s.ReadByte();
+                string page = head.Split(' ')[1]; lock (Asked) Asked.Add((page + " " + body).Trim());
+                string answer = Says(page);
+                if (answer == null) return;
+                Send(s, "HTTP/1.1 200 OK\r\nContent-Length: " + System.Text.Encoding.UTF8.GetByteCount(answer) + "\r\n\r\n" + answer);
+            }
+        }
+        static void Send(Stream s, string text) { byte[] all = System.Text.Encoding.UTF8.GetBytes(text); s.Write(all, 0, all.Length); }
+        public void Dispose() { door.Stop(); lock (guests) foreach (var g in guests) g.Close(); }
+    }
+
+    // What others say late, never, or not at all, and files that are in use for a moment.
+    static void Answers()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()), file = Path.Combine(dir, "lights.json"), console = Path.Combine(dir, "ps5");
+        Directory.CreateDirectory(dir);
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        var places = (string[])Get(typeof(Lights), null, "Places"); string place = places[0], app = Lights.App; double patience = Web.Patience; bool pretend = Lights.Pretend; string[] effects = Lights.Effects;
+        try
+        {
+            Look.Load(dir);
+            // ---- KB.Setup
+            const string room = "{\"state\":{\"power\":true,\"color\":\"#ff0000\",\"effect\":\"static\",\"brightness\":80,\"speed\":40,\"devices\":{},\"hue\":{}},\"devices\":[]}";
+            places[0] = System.Reflection.Assembly.GetExecutingAssembly().Location; Lights.Pretend = false; Web.Patience = 0.7;
+            bool deaf = true;
+            using (var setup = new Setup(page => page == "/color.js" ? (deaf ? null : "const EFFECTS = ['static', 'new']") : room))
+            {
+                Lights.App = setup.Address; var lights = new Lights(dir);
+                Is(End(lights.Refresh()), "There was no answer", "the list of effects does not come");
+                Is(lights.Online + " " + lights.Brightness, "True 80", "and the rest is known all the same");
+                deaf = false; Is(End(lights.Refresh()) + " " + string.Join(",", Lights.Effects), "done static,new", "it is asked for again");
+                Is(End(lights.Refresh()) + " " + setup.Asked.Count(a => a == "/color.js"), "done 2", "and then no more");
+                setup.Says = page => null;
+                Is(End(lights.Refresh()) + " " + lights.Online, "KB.Setup is not running False", "KB.Setup hangs");
+                Is(End(lights.SetPower(false)), "KB.Setup is not running", "a change while it hangs");
+                Is(End(lights.FadeOut(5)) + ", " + End(lights.Count(5, 5)), "There was no answer, There was no answer", "fading out and the timer while it hangs");
+                setup.Says = page => room; Is(End(lights.Refresh()) + " " + lights.Online, "done True", "and it answers again");
+
+                // Its own file is held by another program, such as one that makes copies.
+                const string saved = "{\"match\":false,\"before\":{\"color\":\"#00ff00\"}}"; File.WriteAllText(file, saved);
+                using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    lights = new Lights(dir);
+                    try { End(lights.SetMatch(false)); } catch (Exception) { }
+                }
+                Is(File.ReadAllText(file), saved, "lights.json could not be read, and is not written over");
+                Is(End(lights.Refresh()) + " " + lights.Match + " " + (Get(typeof(Lights), lights, "before") != null), "done False True", "it is read when it is free again");
+            }
+            using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)) { var clock = System.Diagnostics.Stopwatch.StartNew(); Is(Files.Own(file) + (clock.ElapsedMilliseconds < 2000), "True", "a file in use is not waited for long"); }
+
+            // ---- The other device on the monitor
+            File.WriteAllText(console, "16|15|some monitor|Xbox|fixed"); PlayStation ps5;
+            using (new FileStream(console, FileMode.Open, FileAccess.Read, FileShare.None)) ps5 = new PlayStation(delegate { }, dir);
+            ps5.NextInput(1);
+            Is(File.ReadAllText(console), "18|15|some monitor|Xbox|fixed", "what was chosen before stays when the file was in use");
+            Is(new PlayStation(delegate { }, dir).Kind + Directory.GetFiles(dir, "ps5*").Length, "Xbox1", "and it is a whole file");
+            File.Delete(console); new PlayStation(delegate { }, dir);
+
+            // ---- The home network. Only within this PC here.
+            var answered = typeof(PlayStation).GetMethod("Answered", Within);
+            using (var ear = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+            using (var mouth = new System.Net.Sockets.UdpClient())
+            {
+                ear.Client.ReceiveTimeout = 1500; string word = "noise"; bool stop = false; var to = (System.Net.IPEndPoint)ear.Client.LocalEndPoint;
+                var noise = Task.Run(delegate { while (!stop) { byte[] b = System.Text.Encoding.ASCII.GetBytes(word); mouth.Send(b, b.Length, to); System.Threading.Thread.Sleep(20); } });
+                var look = Task.Run(() => (bool)answered.Invoke(null, new object[] { ear }));
+                Is(look.Wait(6000) ? look.Result.ToString() : "waits for ever", "False", "something else that keeps sending");
+                word = "HTTP/1.1 620 Standby"; Is(answered.Invoke(null, new object[] { ear }), false, "a console that rests");
+                word = "HTTP/1.1 200 Ok"; System.Threading.Thread.Sleep(100); Is(answered.Invoke(null, new object[] { ear }), true, "a console that is on");
+                stop = true; noise.Wait(1000);
+            }
+
+            // ---- Weather for a place that is not the chosen one any more
+            var boards = new List<Board>(); foreach (string name in new[] { "side", "side2" }) { Look.Set("board." + name, new object[0]); var board = new Board(null, name); board.Fill(1760, 980, 1); boards.Add(board); }
+            Func<Board, string, Widget> only = (board, kind) => { board.Add(kind); board.Sync(); return ((System.Collections.IEnumerable)Get(typeof(Board), board, "widgets")).Cast<Widget>().First(); };
+            Type weather = typeof(WeatherWidget); string[] names = { "last", "lastFor", "asked", "asking" }; object[] was = names.Select(n => Get(weather, null, n)).ToArray(); var from = WeatherWidget.From;
+            try
+            {
+                var asks = new List<string>(); var answers = new List<TaskCompletionSource<Dictionary<string, object>>>();
+                WeatherWidget.From = url => { asks.Add(url.Contains("=11") ? "Old" : "New"); answers.Add(new TaskCompletionSource<Dictionary<string, object>>()); return answers.Last().Task; };
+                Func<int, Dictionary<string, object>> warm = degrees => (Dictionary<string, object>)new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject("{\"current\":{\"temperature_2m\":" + degrees + ",\"weather_code\":3,\"is_day\":1},\"daily\":{\"time\":[\"2026-12-15\",\"2026-12-16\",\"2026-12-17\",\"2026-12-18\"],\"weather_code\":[3,3,3,3],\"temperature_2m_max\":[7,7,7,7],\"temperature_2m_min\":[1,1,1,1]}}");
+                Put(weather, null, "last", null); Put(weather, null, "lastFor", ""); Put(weather, null, "asking", false);
+                Look.SetPrivate("weather", "Oldtown|11|12"); Widget sky = only(boards[0], "weather"); if (asks.Count == 0) sky.Tick();
+                Look.SetPrivate("weather", "Newtown|21|22"); sky.Tick();
+                answers[0].SetResult(warm(5)); Until(() => asks.Count > 1, 3);
+                Is(string.Join(",", asks) + " " + (Get(weather, null, "last") == null), "Old,New True", "the answer for the old place is not shown, and the new one is asked for at once");
+                answers.Last().SetResult(warm(9)); Until(() => Get(weather, null, "last") != null, 3);
+                Is(((string)Get(weather, null, "lastFor") ?? "").StartsWith("Newtown") && !(bool)Get(weather, null, "asking"), true, "the weather of the new place");
+            }
+            finally { WeatherWidget.From = from; for (int i = 0; i < names.Length; i++) Put(weather, null, names[i], was[i]); }
+
+            // ---- Wi-Fi and Bluetooth
+            Type quick = typeof(SwitchesWidget); var switches = only(boards[1], "switches"); var answer = quick.GetMethod("Answer", Within); var away = (HashSet<Windows.Devices.Radios.RadioKind>)Get(quick, null, "away"); away.Clear();
+            var grid = (System.Windows.Controls.Primitives.UniformGrid)Get(quick, switches, "tiles");
+            Func<string> tiles = () => { var next = (DateTime)Get(quick, switches, "next"); return string.Join(",", grid.Children.Cast<UIElement>().Select(c => System.Windows.Automation.AutomationProperties.GetName(c)).Where(n => n.StartsWith("Wi-Fi") || n.StartsWith("Bluetooth"))) + (next == DateTime.MaxValue ? "" : " again in " + Math.Round((next - DateTime.UtcNow).TotalMinutes)); };
+            Action<bool, Windows.Devices.Radios.RadioKind[]> said = (asked, found) => answer.Invoke(switches, new object[] { asked, found });
+            int full = grid.Children.Count, leaves = ((System.Collections.ICollection)Get(typeof(Widget), switches, "leaving")).Count;
+            said(false, new Windows.Devices.Radios.RadioKind[0]); Is(tiles(), "Wi-Fi, No answer,Bluetooth, No answer again in 1", "Windows does not answer: they stay, and it is asked again");
+            said(true, new[] { Windows.Devices.Radios.RadioKind.WiFi }); Is(tiles().Replace(", No answer", "") + " " + grid.Children.Count, "Wi-Fi again in 5 " + Math.Min(full, 1 + ((System.Collections.ICollection)Get(quick, switches, "links")).Count), "a PC without Bluetooth, for now");
+            said(false, new Windows.Devices.Radios.RadioKind[0]); Is(tiles(), "Wi-Fi, No answer again in 1", "what is known stays known");
+            said(true, new[] { Windows.Devices.Radios.RadioKind.Bluetooth, Windows.Devices.Radios.RadioKind.WiFi }); Is(tiles().Replace(", No answer", "") + " " + grid.Children.Count, "Wi-Fi,Bluetooth " + full, "it is back, in its own place");
+            Put(quick, switches, "next", DateTime.UtcNow.AddSeconds(-1)); switches.Tick(); switches.Tick();
+            Is((DateTime)Get(quick, switches, "next") == DateTime.MaxValue, true, "it is looked for when the time has come"); Is(((System.Collections.ICollection)Get(typeof(Widget), switches, "leaving")).Count, leaves, "and nothing piles up");
+            away.Clear();
+
+            // ---- One folder that the index of Windows has trouble with
+            var known = typeof(FileSearch).GetField("Known", Within); object index = known.GetValue(null); var missed = typeof(FileSearch).GetMethod("Missed", Within); string[] all = FileSearch.Places().Keys.ToArray();
+            try
+            {
+                Func<Func<string, bool>, string> without = has =>
+                {
+                    known.SetValue(null, new Func<System.Data.OleDb.OleDbConnection, string, bool>((i, p) => has(p))); FileSearch.Forget();
+                    try { return string.Join(",", ((List<string>)missed.Invoke(null, new object[] { null })).Select(p => Array.IndexOf(FileSearch.Places().Keys.ToArray(), p))); } catch (System.Reflection.TargetInvocationException) { return "error"; }
+                };
+                if (all.Length > 1)
+                {
+                    Is(without(p => { if (p == FileSearch.Places().Keys.First()) throw new InvalidOperationException("no"); return true; }), "0", "one folder it cannot tell about is read without it, and only that one");
+                    Is(without(p => true) + without(p => { throw new InvalidOperationException("no"); }), "error", "all of them: then the index is of no use");
+                }
+            }
+            finally { known.SetValue(null, index); FileSearch.Forget(); }
+        }
+        finally { places[0] = place; Lights.App = app; Web.Patience = patience; Lights.Pretend = pretend; Lights.Effects = effects; Directory.Delete(dir, true); }
+    }
+
+    // What the settings say at the bottom fits the row that is marked, the search finds nothing twice, and a long message lies over nothing.
+    static void SaidRight()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+        var apps = typeof(AppEntry).GetField("startApps", Within); object before = apps.GetValue(null);
+        try
+        {
+            Look.Load(dir); File.WriteAllText(Path.Combine(dir, "windows-taskbar"), ""); File.WriteAllText(Path.Combine(dir, "apps.txt"), "Paint | app:Paint\r\n");
+            apps.SetValue(null, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "Paint", @"C:\none\paint.exe" }, { "Quizzle", @"C:\none\quizzle.exe" } });
+            var home = new HomeWindow(dir, 1920, 1080);
+            Type kind = typeof(MenuWindow); var menu = home.Menu; var select = kind.GetMethod("Select", Within); var mark = kind.GetMethod("Mark", Within);
+            Func<MenuWindow, string> hint = m => ((TextBlock)Get(kind, m, "hint")).Text;
+            var keys = new System.Windows.Interop.HwndSource(0, 0, 0, 0, 0, "", IntPtr.Zero); var onKey = kind.GetMethod("OnKey", Within);
+            Action<MenuWindow, System.Windows.Input.Key> press = (m, key) => onKey.Invoke(m, new object[] { m, new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, keys, 0, key) { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent } });
+            var sections = (List<Tuple<string, string, Func<List<Option>>>>)Get(kind, menu, "sections");
+            for (int i = 0; i < sections.Count; i++)
+            {
+                select.Invoke(menu, new object[] { i });
+                var options = (List<Option>)Get(kind, menu, "options");
+                Is(options.Count > 0, true, sections[i].Item1 + " has something to show");
+                for (int r = 0; r < options.Count; r++)
+                {
+                    Option o = options[r]; string where = sections[i].Item1 + ", " + o.Name;
+                    Put(kind, menu, "row", r); mark.Invoke(menu, null);
+                    string says = hint(menu);
+                    Is(says.EndsWith("Esc to close"), true, where + ": how to close it");
+                    if (o.Samples != null) continue;
+                    if (o.Words) { Is(says.Contains("Left") || says.Contains("Enter"), false, where + ": a text has no keys"); continue; }
+                    // The keys are really pressed, but what they do is only counted: some of it would change this PC.
+                    int turned = 0, chosen = 0; var change = o.Change; var run = o.Run;
+                    if (change != null) o.Change = by => turned += by;
+                    if (run != null) o.Run = delegate { chosen++; };
+                    Func<System.Windows.Input.Key, int> moves = key => { turned = chosen = 0; press(menu, key); return turned * 10 + chosen; };
+                    int right = moves(System.Windows.Input.Key.Right), left = moves(System.Windows.Input.Key.Left), enter = moves(System.Windows.Input.Key.Enter);
+                    o.Change = change; o.Run = run;
+                    if (o.Also != null) Is(right + " " + says.Contains("Right to delete it"), "10 True", where + ": the right arrow presses the second button");
+                    else if (o.On != null && run == null) Is(enter + " " + says.Contains("Enter to switch on or off") + says.Contains("Left"), "10 TrueFalse", where + ": Enter switches it");
+                    else Is(says.Contains("Left and right"), right == 10 && left == -10, where + ": left and right");
+                    Is(says.Contains("Enter"), enter != 0 && (run != null || o.On != null), where + ": Enter");
+                    if (o.Name.StartsWith("Open ")) Is(o.Out, true, where + ": the arrow that says it opens something else");
+                }
+            }
+            // What was reported stays when another row is marked.
+            select.Invoke(menu, new object[] { 0 }); ((TextBlock)Get(kind, menu, "hint")).Text = "Saved"; mark.Invoke(menu, null);
+            Is(hint(menu), "Saved", "a report is not written over");
+            Is(sections.Single(s => s.Item1 == "Bar").Item3().Any(o => o.Words), true, "without the bar its page says what the bar is");
+            Is(menu.Find("mute").Contains(Tuple.Create("Sound", "Volume")), true, "the sound is found by another word too");
+
+            var guide = new MenuWindow(home, true); int steps = ((System.Collections.ICollection)Get(kind, guide, "sections")).Count;
+            select.Invoke(guide, new object[] { 0 }); Is(hint(guide).Contains("Tab for the next step"), true, "the first step of the guide");
+            select.Invoke(guide, new object[] { steps - 1 }); Is(hint(guide).EndsWith("Tab to finish"), true, "the last step has no next one");
+
+            var all = new AppsWindow(home);
+            typeof(AppsWindow).GetMethod("Shape", Within).Invoke(all, null); all.Fill();
+            ((TextBox)Get(typeof(AppsWindow), all, "search")).Text = "quizz";
+            Func<string> found = () => string.Join(",", ((System.Collections.IEnumerable)Get(typeof(AppsWindow), all, "shown")).Cast<object>().Select(t => (string)t.GetType().GetField("Name").GetValue(t)).Where(n => n.Contains("Quizzle")));
+            Is(found(), "Quizzle", "an app stands once in the search");
+
+            var show = typeof(HomeWindow).GetMethods(Within).Single(m => m.Name == "Show" && m.DeclaringType == typeof(HomeWindow) && m.GetParameters().Length == 1);
+            string words = string.Concat(Enumerable.Repeat("The computer with the lights did not answer this time. ", 6));
+            foreach (string size in new[] { "1366x768", "1920x1080", "2560x1440" })
+                foreach (string side in new[] { "Left", "Right" })
+                    foreach (string page in new[] { "home", "games" })
+                    {
+                        string[] s = size.Split('x'); string where = "a long message on " + size + ", " + side + ", " + page;
+                        Look.Set("align", side); home.Cover(new Rect(0, 0, int.Parse(s[0]), int.Parse(s[1])));
+                        show.Invoke(home, new object[] { Enum.Parse(show.GetParameters()[0].ParameterType, page == "home" ? "Home" : "Games") }); home.Arrange();
+                        if (size == "1366x768") home.Say(words);   // also when it comes before the page is laid out
+                        var root = (FrameworkElement)typeof(HomeWindow).GetProperty("Root", Within).GetValue(home, null); var room = new Size(int.Parse(s[0]), int.Parse(s[1]));
+                        Action lay = delegate { root.Measure(room); root.Arrange(new Rect(room)); root.UpdateLayout(); };
+                        lay(); if (size != "1366x768") home.Say(words); lay();
+                        Func<string, Rect> of = name => { var e = (FrameworkElement)Get(typeof(HomeWindow), home, name); return e.IsVisible || e.Visibility == Visibility.Visible ? e.TransformToAncestor(root).TransformBounds(new Rect(e.RenderSize)) : Rect.Empty; };
+                        Rect said = of("said");
+                        Is(said.Width > 200 && said.Height > 20, true, where + ": it is there");
+                        foreach (string other in new[] { "tabs", "time", "listRow" }) Is(said.IntersectsWith(of(other)), false, where + ": clear of " + other + ", " + said + " and " + of(other));
+                        Is(of("listRow").IsEmpty, page == "home", where + ": the lists");
+                        home.Say("");
+                    }
+        }
+        finally { apps.SetValue(null, before); Directory.Delete(dir, true); }
+    }
+
+    // What someone has chosen or typed, through files that are held or away.
+    static void SideScreen()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid());
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Look.Load(dir);
+            var home = new HomeWindow(dir, 1920, 1080);
+            var side = new SideWindow(new Rect(0, 0, 1920, 1080), home, 0);
+            var glow = (GradientStop)Get(typeof(SideWindow), side, "roomGlow");
+            Action answer = delegate { typeof(SideWindow).GetMethod("Answered", Within).Invoke(side, null); };
+            glow.Color = Colors.Lime; answer();
+            Is(glow.Color, Colors.Lime, "the same answer from KB.Setup colours nothing again on the side screen");
+            home.Lights.Online = !home.Lights.Online; answer();
+            Is(glow.Color == Colors.Lime, false, "a new one does");
+            glow.Color = Colors.Lime; side.Arrange();
+            Is(glow.Color == Colors.Lime, false, "and so does another look");
+            Is(Get(typeof(HomeWindow), home, "covered"), 0, "nothing covers the screen here");
+            Func<object> resting = () => typeof(HomeWindow).GetProperty("Resting", Within).GetValue(home, null);
+            Is(resting(), false, "so everything is asked for");
+            Put(typeof(HomeWindow), home, "covered", 1);
+            Is(resting(), true, "but not what only the home screen shows during a game");
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    static void Kept()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "kb-home-test-" + Guid.NewGuid()), marks = Path.Combine(dir, "game-marks.txt"), row = Path.Combine(dir, "apps.txt"), photos = Path.Combine(dir, "photos");
+        Directory.CreateDirectory(dir);
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());   // as in the program: answers arrive on this thread
+        try
+        {
+            Look.Load(dir);
+            File.WriteAllText(marks, "favourite\tone\r\nhidden\ttwo\r\n"); File.WriteAllText(Path.Combine(dir, "windows-taskbar"), "");
+            var home = new HomeWindow(dir, 1920, 1080);
+            var games = Get(typeof(HomeWindow), home, "games"); var mark = typeof(HomeWindow).GetMethod("MarkGame", Within); var again = typeof(HomeWindow).GetMethod("ReadMarks", Within);
+            var three = new List<Item> { new Item { Label = "Three" } };
+            Put(typeof(HomeWindow), home, "allGames", three); games.GetType().GetMethod("Fill").Invoke(games, new object[] { three });
+            using (new FileStream(marks, FileMode.Open, FileAccess.Read, FileShare.None)) { again.Invoke(home, null); mark.Invoke(home, new object[] { true }); }
+            Is(File.ReadAllText(marks), "favourite\tone\r\nhidden\ttwo\r\n", "nothing is written over a file that could not be read");
+            mark.Invoke(home, new object[] { true });
+            Is(string.Join("|", File.ReadAllLines(marks).OrderBy(l => l)), "favourite\tone|favourite\tthree|hidden\ttwo", "and the next press adds to it");
+            using (new FileStream(marks, FileMode.Open, FileAccess.Read, FileShare.None)) again.Invoke(home, null);
+            mark.Invoke(home, new object[] { true });
+            Is(File.ReadAllText(marks).Contains("favourite\tthree"), true, "a favourite that did not show as one stays one");
+            mark.Invoke(home, new object[] { true }); Is(File.ReadAllText(marks).Contains("three"), false, "and the press after that takes the mark off");
+
+            File.WriteAllText(row, "# mine\r\nPaint | app:Paint\r\n");
+            new AppList(row).Toggle("Notes");
+            Is(File.ReadAllText(row) + Directory.GetFiles(dir, "apps*").Length, "# mine\r\nPaint | app:Paint\r\nNotes | app:Notes\r\n1", "the row of apps");
+
+            // Weather on two boards. The place is chosen in one of them.
+            var boards = new List<Board>();
+            foreach (string name in new[] { "side", "side2", "side3" }) { Look.Set("board." + name, new object[0]); var board = new Board(null, name); board.Fill(1760, 980, 1); boards.Add(board); }
+            boards[0].Add("weather"); boards[1].Add("weather"); boards[2].Add("photos");
+            Func<Board, Widget> only = board => { board.Sync(); return ((System.Collections.IEnumerable)Get(typeof(Board), board, "widgets")).Cast<Widget>().First(); };
+            Type weather = typeof(WeatherWidget); Widget one = only(boards[0]), two = only(boards[1]);
+            Func<Widget, bool> asks = w => (bool)weather.GetProperty("Asked", Within).GetValue(w, null);
+            Is(asks(one) && asks(two), true, "both ask for a place");
+            object last = Get(weather, null, "last"), lastFor = Get(weather, null, "lastFor"), asked = Get(weather, null, "asked");
+            Look.SetPrivate("weather", "Testville|1|2");
+            Put(weather, null, "last", new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject("{\"current\":{\"temperature_2m\":7.4,\"weather_code\":3,\"is_day\":1},\"daily\":{\"time\":[\"2026-12-15\",\"2026-12-16\",\"2026-12-17\",\"2026-12-18\"],\"weather_code\":[3,3,3,3],\"temperature_2m_max\":[7,7,7,7],\"temperature_2m_min\":[1,1,1,1]}}"));
+            Put(weather, null, "lastFor", "Testville|1|2" + ((bool)weather.GetProperty("Warm", Within).GetValue(null, null) ? "|F" : "|C")); Put(weather, null, "asked", DateTime.UtcNow);
+            two.Tick(); Is(asks(two), false, "the other field goes away too");
+            weather.GetMethod("Ask", Within).Invoke(two, null); two.Tick(); Is(asks(two), true, "but not while someone changes the place");
+            Put(weather, null, "last", last); Put(weather, null, "lastFor", lastFor); Put(weather, null, "asked", asked);
+
+            // Photos on a drive that is away, and one from a phone that was held upright.
+            Look.SetPrivate("photos", photos);
+            Widget wall = only(boards[2]); var face = (Border)Get(typeof(PhotosWidget), wall, "face");
+            Func<string> says = () => face.Child == null ? "photo" : ((TextBlock)face.Child).Text;
+            wall.Tick(); Is(says(), "The folder with your photos cannot be reached", "the drive is away");
+            Directory.CreateDirectory(photos); wall.Tick(); Is(says(), "No photos in that folder", "nothing in it");
+            string broken = Path.Combine(photos, "broken.jpg"); File.WriteAllText(broken, "x"); wall.Tick(); Is(says(), "The photos in that folder cannot be read", "only a damaged one");
+            foreach (int held in new[] { 1, 2, 3, 4, 5, 6, 7, 8 })
+            {
+                var about = new BitmapMetadata("jpg"); about.SetQuery("/app1/ifd/{ushort=274}", (ushort)held);
+                var pixels = new byte[400 * 200 * 3]; for (int y = 0; y < 100; y++) for (int x = 0; x < 200 * 3; x++) pixels[y * 1200 + x] = 255;   // white in the first corner
+                var maker = new JpegBitmapEncoder(); maker.Frames.Add(BitmapFrame.Create(BitmapSource.Create(400, 200, 96, 96, PixelFormats.Bgr24, null, pixels, 1200), null, about, null));
+                using (var f = File.Create(Path.Combine(photos, held + ".jpg"))) maker.Save(f);
+            }
+            wall.Tick(); Is(face.Child, null, "and back");
+            string shownAll = ""; for (int i = 0; i < 40; i++) { Put(typeof(PhotosWidget), wall, "turn", 0); wall.Tick(); shownAll += says(); }
+            Is(shownAll.Replace("photo", ""), "", "a damaged photo among others is passed over"); File.Delete(broken); Put(typeof(PhotosWidget), wall, "files", null); wall.Tick();
+            // Two widgets with photos, and the folder is chosen in the other one.
+            string second = Path.Combine(dir, "second"); Directory.CreateDirectory(second); Put(typeof(PhotosWidget), wall, "turn", 1);
+            Look.SetPrivate("photos", second); wall.Tick(); Is(says(), "No photos in that folder", "another folder counts in every widget at once");
+            Look.SetPrivate("photos", photos); Put(typeof(PhotosWidget), wall, "turn", 1); wall.Tick(); Is(says(), "photo", "and the first one again");
+            // On the screen the folder is read beside the window, and one that was chosen meanwhile counts.
+            string empty = Path.Combine(dir, "empty"); Directory.CreateDirectory(empty); Look.SetPrivate("photos", empty); Put(typeof(PhotosWidget), wall, "files", null); Put(typeof(PhotosWidget), wall, "turn", 0);
+            Ui.Still = false;
+            try
+            {
+                wall.Tick(); Is(face.Child, null, "the picture stays while the next folder is read"); Look.SetPrivate("photos", photos);
+                for (int i = 0; i < 200 && Get(typeof(PhotosWidget), wall, "files") == null; i++) { System.Threading.Thread.Sleep(20); System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.Background); }
+            }
+            finally { Ui.Still = true; }
+            var there = (string[])Get(typeof(PhotosWidget), wall, "files"); Is(there != null && there.Length == 8 && face.Child == null, true, "the folder that was chosen last");
+            Ui.Still = false;
+            try
+            {
+                Brush was = face.Background; Put(typeof(PhotosWidget), wall, "turn", 0); wall.Tick(); bool atOnce = face.Background != was;
+                for (int i = 0; i < 200 && face.Background == was; i++) { System.Threading.Thread.Sleep(20); System.Windows.Threading.Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), System.Windows.Threading.DispatcherPriority.Background); }
+                Is(atOnce + " " + (face.Background != was), "False True", "the next photo is read beside the window");
+            }
+            finally { Ui.Still = true; }
+            Func<int, int, string> loaded = (held, width) =>
+            {
+                var p = new FormatConvertedBitmap(Pictures.Load(Path.Combine(photos, held + ".jpg"), width), PixelFormats.Bgr24, null, 0);
+                Func<int, int, bool> white = (x, y) => { var dot = new byte[3]; p.CopyPixels(new Int32Rect(x, y, 1, 1), dot, 3, 0); return dot[0] > 128; };
+                int r = p.PixelWidth - 5, d = p.PixelHeight - 5;
+                return p.PixelWidth + "x" + p.PixelHeight + " " + (white(4, 4) ? "left top" : white(r, 4) ? "right top" : white(4, d) ? "left bottom" : white(r, d) ? "right bottom" : "none");
+            };
+            Is(string.Join(", ", new[] { 1, 3, 6, 8 }.Select(h => loaded(h, 100))), "100x50 left top, 100x50 right bottom, 100x200 right top, 100x200 left bottom", "photos are upright, and as wide as asked for");
+            Is(string.Join(", ", new[] { 2, 4, 5, 7 }.Select(h => loaded(h, 100))), "100x50 right top, 100x50 left bottom, 100x200 left top, 100x200 right bottom", "also those that were saved as in a mirror");
+            Is(loaded(6, 300) + ", " + loaded(1, 900), "200x400 right top, 400x200 left top", "and never made larger");
+        }
+        finally { Directory.Delete(dir, true); }
+        Is(string.Join(",", FileSearch.Words("a\uD83D holiday")).Contains("holiday"), true, "half of an emoji in the search field");
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
+        if (args.Length > 0 && Environment.GetEnvironmentVariable("KB_TEST_HANGS") != null) System.Threading.Thread.Sleep(30000);
         if (args.Length > 0) return 0;   // a part of the program that starts itself for one job must not start all the tests again
         Ui.Still = true;
-        Boards(); Pads(); ShopFiles(); First(); ScreenNumbers(); WhatFills(); OwnList(); Voices(); FolderOnBar(); EdgeOfScreens(); LowScreens(); GraphicsCards(); SingleLights(); CopyOfAll(); ForTheHelper(); MenuRows(); StartMenuOnce(); Months(); Looks(); Layouts(); Heard(); Monitors(); Widgetry(); Covers(); News(); Minimised(); RowOfApps(); FontChoice(); WallpaperFolders(); StylesAndBar(); Panels(); Helpers(); Mishaps(); Screens();
+        Boards(); Pads(); ShopFiles(); First(); ScreenNumbers(); WhatFills(); OwnList(); Voices(); FolderOnBar(); FilesByName(); WhatMayRun(); FromOthers(); EdgeOfScreens(); LowScreens(); GraphicsCards(); SingleLights(); CopyOfAll(); ForTheHelper(); MenuRows(); StartMenuOnce(); Months(); Looks(); Layouts(); Heard(); Monitors(); Widgetry(); Covers(); News(); Minimised(); RowOfApps(); FontChoice(); WallpaperFolders(); StylesAndBar(); Panels(); Helpers(); Mishaps(); Screens(); FilesInTheMenu(); OldPictures(); Installing(); KeptOpen(); Waiting(); Answers(); SaidRight(); Kept(); SideScreen();
         Is(NetworkWidget.Speed(12500000), "100 Mb/s", "network speed");
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed;

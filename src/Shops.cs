@@ -27,13 +27,17 @@ static class Shops
             {
                 if (all == null) continue;
                 foreach (string name in all.GetSubKeyNames())
-                    using (RegistryKey one = all.OpenSubKey(name))
+                    try
                     {
-                        if (one == null) continue;
-                        Func<string, string> text = key => (one.GetValue(key) as string ?? "").Trim();
-                        if (text("DisplayName") == "") continue;
-                        list.Add(new Entry { Key = name, Name = text("DisplayName"), Publisher = text("Publisher"), Folder = text("InstallLocation").Trim('"').Replace('/', '\\'), Icon = IconOf(text("DisplayIcon")), Remove = text("UninstallString") });
+                        using (RegistryKey one = all.OpenSubKey(name))
+                        {
+                            if (one == null) continue;
+                            Func<string, string> text = key => (one.GetValue(key) as string ?? "").Trim();
+                            if (text("DisplayName") == "") continue;
+                            list.Add(new Entry { Key = name, Name = text("DisplayName"), Publisher = text("Publisher"), Folder = text("InstallLocation").Trim('"').Replace('/', '\\'), Icon = IconOf(text("DisplayIcon")), Remove = text("UninstallString") });
+                        }
                     }
+                    catch (Exception) { }   // one program that may not be read must not take the others away
             }
         return list;
     }
@@ -147,7 +151,7 @@ static class Shops
             XmlNode path = launcher.SelectSingleNode("filePath"), trial = launcher.SelectSingleNode("trial");
             if (path == null || trial != null && trial.InnerText.Trim() == "1") continue;
             string file = Regex.Replace(path.InnerText.Trim(), @"^\[.*?\]", "").TrimStart('\\');
-            if (best == null && file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) best = Path.Combine(folder, file);
+            if (best == null && file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) best = Files.Inside(folder, file);
         }
         return best;
     }
@@ -198,9 +202,13 @@ static class Shops
     // ---- Xbox and Microsoft Store ----
 
     // Each drive with games has a file that names the folder they are in.
-    public static string XboxFolder(byte[] file)
+    // The games' folder on a drive, from the small file Windows keeps at its top, or null. Anyone can write such a file there.
+    public static string XboxFolder(string marker)
     {
-        return file.Length > 8 && Encoding.ASCII.GetString(file, 0, 4) == "RGBX" ? Encoding.Unicode.GetString(file, 8, file.Length - 8 & ~1).TrimEnd('\0') : null;
+        if (!File.Exists(marker) || new FileInfo(marker).Length > 4096) return null;
+        byte[] file = File.ReadAllBytes(marker);
+        if (file.Length <= 8 || Encoding.ASCII.GetString(file, 0, 4) != "RGBX") return null;
+        return Files.Inside(Path.GetDirectoryName(marker), Encoding.Unicode.GetString(file, 8, file.Length - 8 & ~1).TrimEnd('\0'));
     }
 
     static IEnumerable<Item> Xbox(List<Entry> programs)
@@ -208,10 +216,10 @@ static class Shops
         List<KeyValuePair<string, string>> apps = AppEntry.StartMenuApps();
         foreach (DriveInfo drive in DriveInfo.GetDrives())
         {
-            if (drive.DriveType != DriveType.Fixed || !drive.IsReady || !File.Exists(drive.Name + ".GamingRoot")) continue;
-            string root = XboxFolder(File.ReadAllBytes(drive.Name + ".GamingRoot"));
-            if (root == null || !Directory.Exists(Path.Combine(drive.Name, root))) continue;
-            foreach (string folder in Directory.GetDirectories(Path.Combine(drive.Name, root)))
+            if (drive.DriveType != DriveType.Fixed || !drive.IsReady) continue;
+            string root = XboxFolder(drive.Name + ".GamingRoot");
+            if (root == null || !Directory.Exists(root)) continue;
+            foreach (string folder in Directory.GetDirectories(root))
             {
                 string content = Path.Combine(folder, "Content"), about = Path.Combine(content, "MicrosoftGame.config");
                 if (!File.Exists(about)) continue;
@@ -230,11 +238,8 @@ static class Shops
                 if (app.Value == null) continue;
                 Item game = Make(app.Key, folder, null, app.Value, null);
                 game.Program = app.Value;   // Windows has an icon for it
-                if (!string.IsNullOrEmpty(logo))
-                {
-                    BitmapSource picture = Pictures.Load(Path.Combine(content, logo), 260);
-                    if (picture != null) game.Image = picture;
-                }
+                BitmapSource picture = Pictures.Load(Files.Inside(content, logo), 260);
+                if (picture != null) game.Image = picture;
                 yield return game;
             }
         }
@@ -279,6 +284,7 @@ static class FirstRun
         if (File.Exists(apps) && File.Exists(games)) return;
         if (!File.Exists(apps)) File.WriteAllText(GuideFile(folder), "");
         var names = new HashSet<string>(AppEntry.StartMenuNames(), StringComparer.OrdinalIgnoreCase);
+        if (names.Count == 0 && AppEntry.Silent) throw new Exception("the Start menu does not answer. It is tried again later.");
         if (!File.Exists(apps)) File.WriteAllLines(apps, Apps(names), new UTF8Encoding(false));
         if (File.Exists(games)) return;
         var lines = new List<string>

@@ -6,6 +6,7 @@ using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using Map = System.Collections.Generic.Dictionary<string, object>;
@@ -38,7 +39,7 @@ static class Look
         { "barShow", "With the app menu" }, { "barPlace", "Bottom" }, { "barShape", "Floating" }, { "barSide", "Centre" }, { "barSize", "Normal" }, { "barFill", "Solid" }, { "barGroup", false }, { "barNames", false }, { "barDots", true }, { "barMark", "Dot" }, { "barGrow", false },
         { "barScroll", true }, { "barMiddle", true }, { "barHome", true }, { "barApps", true }, { "barMenu", true }, { "barQuick", true }, { "barTray", true }, { "barClock", true }, { "barDate", true }, { "barPanels", "KB.Home" }, { "barOthers", false }, { "topLine", false },
         // The app menu
-        { "menuSize", "Normal" }, { "menuPlace", "Centre" }, { "menuView", "Tiles" }, { "menuIcons", "Normal" }, { "menuRecent", false }, { "menuHome", true }, { "menuFolders", true }, { "menuAll", true }, { "menuWeb", "Google" },
+        { "menuSize", "Normal" }, { "menuPlace", "Centre" }, { "menuView", "Tiles" }, { "menuIcons", "Normal" }, { "menuRecent", false }, { "menuHome", true }, { "menuFolders", true }, { "menuAll", true }, { "menuFiles", true }, { "menuWeb", "Google" },
         // The lights of KB.Setup
         { "timerLights", false }
     };
@@ -130,9 +131,9 @@ static class Look
     }
 
     // ---- Ready-made bars and app menus: each a set of the choices under it in the menu. When the bar shows, what scrolling
-    // and a middle click do and where the web is searched are habits and not looks, so they stay as they are. ----
+    // and a middle click do, and what is searched, are habits and not looks, so they stay as they are. ----
 
-    static readonly string[] habits = { "barShow", "barScroll", "barMiddle", "barPanels", "barOthers", "menuWeb" };
+    static readonly string[] habits = { "barShow", "barScroll", "barMiddle", "barPanels", "barOthers", "menuFiles", "menuWeb" };
     static Map Part(string start, Map own)
     {
         var all = Standard.Where(p => p.Key.StartsWith(start) && !habits.Contains(p.Key) || start == "bar" && p.Key == "topLine").ToDictionary(p => p.Key, p => p.Value);
@@ -242,7 +243,7 @@ static class Look
     // Null when there is none or it cannot be read: then the standard look is used.
     static Map Read(string file)
     {
-        try { return File.Exists(file) ? json.DeserializeObject(File.ReadAllText(file, Encoding.UTF8)) as Map : null; }
+        try { return File.Exists(file) ? json.DeserializeObject(Files.Text(file)) as Map : null; }
         catch (Exception) { return null; }
     }
 
@@ -408,16 +409,22 @@ static class Ui
         return brush;
     }
 
-    // Something pressed shows it at once: it shrinks a little while the button is down, and acts when let go.
-    // Only on things that have no other movement of their own. See Design/Motion in the notes.
     // Opens a program, file, folder or link the way Explorer would. Shared by every window, so they all open things alike.
-    public static void Start(string target) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true, WorkingDirectory = Home(target) }); }
-    // Through Windows' own program for it, which comes back at once. Asked directly, this program would wait for a folder on a PC that is off.
-    public static void OpenFolder(string folder)
+    public static void Start(string target) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tool(target)) { UseShellExecute = true, WorkingDirectory = Home(target) }); }
+    // One of Windows' own programs by its full path: a bare name is also looked for in other folders, where anyone may have put
+    // something of that name. One that is not there, as Notepad can be, keeps its bare name.
+    public static string Tool(string name)
     {
-        string explorer = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(explorer, Quoted(folder)) { UseShellExecute = false });
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"^[\w.-]+\.exe$")) return name;
+        foreach (string folder in new[] { Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows) })
+            if (System.IO.File.Exists(System.IO.Path.Combine(folder, name))) return System.IO.Path.Combine(folder, name);
+        return name;
     }
+    // Through Windows' own program for it, which comes back at once. Asked directly, this program would wait for a folder on a PC that is off.
+    public static void OpenFolder(string folder) { Explorer(Quoted(folder)); }
+    // Opens the folder it lies in, with the file chosen.
+    public static void ShowInFolder(string path) { Explorer("/select," + Quoted(path)); }
+    static void Explorer(string what) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Tool("explorer.exe"), what) { UseShellExecute = false }); }
     // A whole drive keeps its last \, which before a " would mean something else.
     public static string Quoted(string folder) { string plain = folder.TrimEnd('\\'); return plain.EndsWith(":") ? plain + "\\" : "\"" + plain + "\""; }
     // A program is started from its own folder, as many games look for their files there. Anything else has none.
@@ -427,6 +434,8 @@ static class Ui
         catch (ArgumentException) { return ""; }
     }
 
+    // Something pressed shows it at once: it shrinks a little while the button is down, and acts when let go.
+    // Only on things that have no other movement of their own. See Design/Motion in the notes.
     public static void Press(UIElement e)
     {
         if (e.RenderTransform != null && e.RenderTransform != Transform.Identity && !(e.RenderTransform is ScaleTransform)) return;
@@ -631,6 +640,20 @@ static class Ui
         w.ShowInTaskbar = false; w.Topmost = true; w.WindowStartupLocation = WindowStartupLocation.Manual; w.UseLayoutRounding = true;
         Fonts.Wear(w); w.Foreground = Fore;
     }
+
+    // Alt+F4 ends a window for good. One that is only ever hidden, and shown again, does this instead.
+    public static void KeepOpen(Window w, Action instead)
+    {
+        w.SourceInitialized += delegate
+        {
+            HwndSource.FromHwnd(new WindowInteropHelper(w).Handle).AddHook(delegate(IntPtr hwnd, int msg, IntPtr what, IntPtr l, ref bool handled)
+            {
+                if (Closing(msg, what)) { handled = true; instead(); }
+                return IntPtr.Zero;
+            });
+        };
+    }
+    public static bool Closing(int msg, IntPtr what) { return msg == 0x0112 && (what.ToInt64() & 0xFFF0) == 0xF060; }   // WM_SYSCOMMAND, SC_CLOSE
 
     // Makes a window as large as the chosen text size asks for, but never larger than the screen.
     public static void Fit(Window w, double width, double height)

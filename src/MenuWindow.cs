@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Microsoft.Win32;
 using Path = System.IO.Path;
 
 // One line in the menu. Left and right call Change, Enter calls Run (or Change when there is no Run).
@@ -25,6 +26,9 @@ class Option
     public bool Once;       // a held arrow counts as one press: for what asks to be pressed again
     public Func<string> Also;   // a second button in the row, with what it says; the right arrow presses it
     public bool Words;      // a text to read, over as many lines as it needs
+    public bool Out;        // opens something outside KB.Home: a small arrow says so, as in the quick settings
+    public string Keys;     // what the keys do on this row, where it is something else than on most
+    public string Known = "";   // other words the search in the app menu finds it by
     public Func<bool> On;   // for something that is on or off: shown as a switch. With Run the arrows change something else, such as how bright it is
     // Something chosen from small pictures. The arrows go from one to the next, and Enter takes it.
     public string[] Samples;
@@ -63,10 +67,7 @@ class MenuWindow : Window
         return true;
     }
     public IntPtr Handle;
-    readonly string LookHint = "Arrows to look around    Enter to use it    Ctrl+Z to go back    Esc to close";
-    const string AlsoHint = "Up and down to choose    Enter to use it    Right to delete it    Esc to close";
-    readonly string Hint = "Up and down to choose    Left and right to change    Enter to select    Esc to close";
-    string usual;   // what stands at the bottom on this page
+    string usual;   // what stands at the bottom for the marked row
     readonly bool guide;
     readonly StackPanel steps = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };   // the buttons of the guide
 
@@ -77,7 +78,6 @@ class MenuWindow : Window
         home = owner; guide = first;
         Title = guide ? "Welcome to KB.Home" : "KB.Home menu";
         if (guide) hint.VerticalAlignment = VerticalAlignment.Center;
-        if (guide) LookHint = Hint = "Arrows to look around    Enter to choose    Tab for the next step    Esc to skip";
         Ui.Own(this); Topmost = !guide; Width = Wide; Height = High;
 
         Sections();
@@ -91,6 +91,7 @@ class MenuWindow : Window
         Content = Ui.Round(new Border { Padding = new Thickness(32), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = body }, 36);
 
         PreviewKeyDown += OnKey;
+        Ui.KeepOpen(this, Leave);
         if (guide)
         {
             // The pictures of the apps may still be on their way.
@@ -199,7 +200,7 @@ class MenuWindow : Window
             tab.MouseLeftButtonUp += delegate { Select(target); };
             tabs.Children.Add(Ui.Round(tab, 14));
         }
-        hint.Text = usual = Hint;
+        hint.Text = usual = "";
         Rebuild();
         scroll.ScrollToTop();
         if (sections[section].Item1 == "Apps" && AppEntry.StartMenuOld) RenewApps();
@@ -223,7 +224,6 @@ class MenuWindow : Window
 
     void Rebuild()
     {
-        usual = Hint;
         options = Filled(sections[section].Item3());
         rows.Children.Clear(); refresh.Clear(); lines.Clear(); dividers.Clear(); cells.Clear();
         StackPanel group = null;
@@ -259,6 +259,7 @@ class MenuWindow : Window
         var value = new TextBlock { FontSize = 18, Opacity = 0.85, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center, MaxWidth = 300, MinWidth = steps ? 70 : 0, TextTrimming = TextTrimming.CharacterEllipsis };
         right.Children.Add(value);
         if (steps) right.Children.Add(Arrow("\uE76C", index, 1));
+        if (o.Out) { TextBlock away = Ui.Glyph("\uE8A7", 14); away.Opacity = 0.65; away.Margin = new Thickness(12, 0, 6, 0); away.VerticalAlignment = VerticalAlignment.Center; right.Children.Add(away); }
         var also = new TextBlock { FontSize = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         if (o.Also != null)
         {
@@ -368,8 +369,25 @@ class MenuWindow : Window
         }
         bool pictures = options.Count > 0 && options[row].Samples != null;
         if (row == 0 && (!pictures || options[0].At < options[0].Across)) scroll.ScrollToTop();   // with the heading
-        bool two = options.Count > 0 && options[row].Also != null;
-        if (hint.Text == usual || hint.Text == LookHint || hint.Text == AlsoHint) hint.Text = pictures ? LookHint : two ? AlsoHint : usual;
+        bool said = hint.Text != usual;   // something that was reported stays until the next press
+        usual = guide ? "Arrows to look around    Enter to choose    " + (section == sections.Count - 1 ? "Tab to finish" : "Tab for the next step    Esc to skip") : KeysFor(options.Count > 0 ? options[row] : null);
+        if (!said) hint.Text = usual;
+    }
+
+    // What the keys do on a row, and nothing that they do not do there.
+    static string KeysFor(Option o)
+    {
+        const string gap = "    ", close = "Esc to close";
+        if (o == null) return close;
+        if (o.Samples != null) return "Arrows to look around" + gap + "Enter to use it" + gap + "Ctrl+Z to go back" + gap + close;
+        string keys = o.Keys;
+        if (keys == null && o.Also != null) keys = "Enter to use it" + gap + "Right to delete it";
+        if (keys == null && !o.Words)
+        {
+            bool sides = o.Change != null && (o.On == null || o.Run != null);
+            keys = (sides ? "Left and right to change" : "") + (sides && o.Run != null ? gap : "") + (o.On != null ? "Enter to switch on or off" : o.Run != null ? "Enter to select" : "");
+        }
+        return "Up and down to choose" + gap + (string.IsNullOrEmpty(keys) ? "" : keys + gap) + close;
     }
 
     void Move(int step)
@@ -471,10 +489,10 @@ class MenuWindow : Window
     public List<Tuple<string, string>> Find(string query)
     {
         // Put together once in a while, and not for every letter.
-        if (known == null || DateTime.UtcNow - listed > TimeSpan.FromSeconds(30)) { known = sections.SelectMany(s => s.Item3().Select(o => Tuple.Create(s.Item1, o.Name))).ToList(); listed = DateTime.UtcNow; }
-        return known.Select(k => Tuple.Create(AppsWindow.Score(k.Item2, "", query), k)).Where(k => k.Item1 >= 0).OrderBy(k => k.Item1).Take(6).Select(k => k.Item2).ToList();
+        if (known == null || DateTime.UtcNow - listed > TimeSpan.FromSeconds(30)) { known = sections.SelectMany(s => s.Item3().Where(o => !o.Words).Select(o => Tuple.Create(s.Item1, o.Name, o.Known))).ToList(); listed = DateTime.UtcNow; }
+        return known.Select(k => Tuple.Create(AppsWindow.Score(k.Item2, k.Item3, query), k)).Where(k => k.Item1 >= 0).OrderBy(k => k.Item1).Take(6).Select(k => Tuple.Create(k.Item2.Item1, k.Item2.Item2)).ToList();
     }
-    List<Tuple<string, string>> known;
+    List<Tuple<string, string, string>> known;
     DateTime listed;
     public void Open(string name, string option)
     {
@@ -494,7 +512,6 @@ class MenuWindow : Window
 
     List<Option> LightOptions()
     {
-        if (home.Lights.Devices.Count > 0) usual = hint.Text = "Left and right change how bright a light is    Enter switches it on or off";
         Lights l = home.Lights;
         Func<string, string> live = s => l.Online ? s : "Not running";
         var list = new List<Option>
@@ -522,7 +539,7 @@ class MenuWindow : Window
             });
             last = head;
         }
-        list.Add(new Option { Name = "Open KB.Setup", Head = "", Run = delegate { Hide(); Lights.OpenApp(); } });
+        list.Add(new Option { Name = "Open KB.Setup", Head = "", Out = true, Run = delegate { Hide(); Lights.OpenApp(); } });
         return list;
     }
 
@@ -549,7 +566,7 @@ class MenuWindow : Window
         list.Add(Choose("Colour over the wallpaper", "tint", "Off", "Light", "Strong"));
         if (home.OtherScreens > 0) list.Add(Toggle("On every screen", () => Wallpapers.EveryScreen, on => Wallpapers.EveryScreen = on));
         if (home.Lights.Installed) list.Add(Toggle("Lights follow the wallpaper", () => home.Lights.Match, on => Do(home.SetMatch(on))));
-        if (Wallpapers.Engine) list.Add(new Option { Head = "", Name = "Open Wallpaper Engine", Run = delegate { Wallpapers.OpenEngine(); } });
+        if (Wallpapers.Engine) list.Add(new Option { Head = "", Name = "Open Wallpaper Engine", Out = true, Run = delegate { Wallpapers.OpenEngine(); } });
         return list;
     }
 
@@ -588,23 +605,24 @@ class MenuWindow : Window
         Music m = home.Music;
         var list = new List<Option>
         {
-            new Option { Name = "Volume", Value = () => Math.Round(Volume.Get() * 100) + " %", Level = () => Volume.Get(), Change = step => Volume.Set((float)Math.Max(0, Math.Min(1, Volume.Get() + step * 0.05))) },
-            Toggle("Mute", () => Volume.Muted, on => Volume.Muted = on),
+            // As for a program below: the bar is how loud it is, and the switch turns the sound off and on.
+            new Option { Name = "Volume", Known = "mute sound", Value = () => Volume.Muted ? "Off" : Math.Round(Volume.Get() * 100) + " %", Level = () => Volume.Muted ? 0 : Volume.Get(), On = () => !Volume.Muted,
+                Change = delegate(int step) { Volume.Set((float)Math.Max(0, Math.Min(1, Volume.Get() + step * 0.05))); if (step > 0) Volume.Muted = false; }, Run = delegate { Volume.Muted = !Volume.Muted; } },
             new Option { Name = "Playing now", Value = () => m.Title == "" ? "Nothing" : m.Title, Change = step => Do(m.Send(step)), Run = delegate { Do(m.Send(0)); } },
             new Option { Name = "Play or pause", Value = () => m.Title == "" ? "" : m.Playing ? "Playing" : "Paused", Run = delegate { Do(m.Send(0)); } },
-            new Option { Name = "Choose speakers and microphone", Run = delegate { Ui.Start("ms-settings:sound"); } },
+            new Option { Name = "Choose speakers and microphone", Out = true, Run = delegate { Ui.Start("ms-settings:sound"); } },
             // KB.Home's own sounds sit with the other sounds, where people look for them (they were under Look until 1.4.5).
             Under("Sounds of KB.Home", Heard(Choose("Sounds when moving and choosing", "sounds", Sounds.Sets))),
             Heard(Choose("How loud the sounds are", "volume", Sounds.Volumes))
         };
         // Read once, when the page opens. The programs come after the speakers' own volume, which is above all of them.
-        int at = 5;
+        int at = 4;
         foreach (Voice one in Mixer.Read())
         {
             Voice v = one;
             list.Insert(at++, new Option
             {
-                Head = at == 6 ? "Programs" : null, Name = v.Name, Value = () => v.Muted ? "Off" : Math.Round(v.Level * 100) + " %", Level = () => v.Muted ? 0 : v.Level, On = () => !v.Muted,
+                Head = at == 5 ? "Programs" : null, Name = v.Name, Value = () => v.Muted ? "Off" : Math.Round(v.Level * 100) + " %", Level = () => v.Muted ? 0 : v.Level, On = () => !v.Muted,
                 Change = delegate(int step) { v.Level = (float)Math.Max(0, Math.Min(1, v.Level + step * 0.05)); if (v.Level > 0) v.Muted = false; Mixer.Set(v.Id, v.Level); },
                 Run = delegate { v.Muted = !v.Muted; Mixer.Mute(v.Id, v.Muted); }
             });
@@ -633,7 +651,7 @@ class MenuWindow : Window
         {
             list.Add(Under("PS5", new Option { Name = "Controller battery", Value = () => home.Pad.Battery < 0 ? "Not connected" : home.Pad.Battery + " %" }));
             list.Add(new Option { Name = "Let go of the controller", Run = delegate { hint.Text = PlayStation.ReleaseController(); } });
-            list.Add(new Option { Name = "Open Remote Play", Run = delegate { p.OpenRemotePlay(); } });
+            list.Add(new Option { Name = "Open Remote Play", Out = true, Run = delegate { p.OpenRemotePlay(); } });
         }
         list.Add(new Option { Head = "If nothing happens", Words = true, Name = "Turn on DDC/CI in the monitor's own menu: it lets the PC steer the monitor. Connect the monitor without a hub or dock. There is also a widget, Monitor switch, for the home screen." });
         return list;
@@ -678,7 +696,7 @@ class MenuWindow : Window
         list.Add(new Option { Head = "Something is wrong", Name = "Make a text for the one who helps you", Run = delegate { report = MakeReport(); Select(section); } });
         foreach (string[] topic in Topics)
             for (int i = 1; i < topic.Length; i++) list.Add(new Option { Head = i == 1 ? topic[0] : null, Name = topic[i], Words = true });
-        list.Add(new Option { Head = "", Name = "Open the guide for the first start", Run = delegate { Hide(); home.OpenGuide(); } });
+        list.Add(new Option { Head = "", Name = "Show the welcome guide", Run = delegate { Hide(); home.OpenGuide(); } });
         return list;
     }
 
@@ -722,7 +740,7 @@ class MenuWindow : Window
             string name = one;
             list.Add(new Option { Name = name, Once = true, Value = () => "Use", Also = () => armed == name ? "Press again" : "Delete", Run = delegate { Look.Use(name); Rebuild(); }, Change = delegate(int step) { if (step < 0) { armed = null; return; } if (!Sure(name)) return; Look.Forget(name); Rebuild(); } });
         }
-        list.Add(new Option { Name = "Open the folder, to share or add looks", Run = delegate { Hide(); Ui.Start(Look.SavedFolder()); } });
+        list.Add(new Option { Name = "Open the folder, to share or add looks", Out = true, Run = delegate { Hide(); Ui.Start(Look.SavedFolder()); } });
         list.Add(Confirmed("Back to the standard look", delegate { Look.Use(null); }, false));
         return list;
     }
@@ -750,7 +768,7 @@ class MenuWindow : Window
             Choose("Hours on the clock", "clockStyle", "As in Windows", "24 hours", "12 hours"),
             Under("More fonts", Choose("Layouts bring their own font", "layoutFonts")),
             new Option { Name = everyFont ? "Show only the best ones" : "Show every font on this PC", Run = delegate { everyFont = !everyFont; row = 0; Rebuild(); scroll.ScrollToTop(); } },
-            new Option { Name = "Open the folder for your own fonts", Run = delegate { Directory.CreateDirectory(Fonts.Folder); Hide(); Ui.Start(Fonts.Folder); } },
+            new Option { Name = "Open the folder for your own fonts", Out = true, Run = delegate { Directory.CreateDirectory(Fonts.Folder); Hide(); Ui.Start(Fonts.Folder); } },
             new Option { Name = "Look for new fonts", Run = delegate { Fonts.Forget(); Rebuild(); hint.Text = "Done"; } }
         };
     }
@@ -790,7 +808,6 @@ class MenuWindow : Window
     // Every app in the Start menu, with the chosen ones first.
     static Option Apps(string title, Func<string, bool> has, Action<string> pick)
     {
-        if (AppEntry.StartMenuApps().Count == 0) AppEntry.ReadStartMenu();
         var all = AppEntry.StartMenuApps();
         return new Option { Name = title, Samples = all.Select(a => a.Key).OrderBy(a => has(a) ? 0 : 1).ToArray(), Across = 6, Has = has,
             Shown = () => Look.Text("corners") + all.Count(a => File.Exists(AppEntry.IconFileOf(a.Value))),
@@ -902,7 +919,7 @@ class MenuWindow : Window
     {
         BarWindow bar = home.Bar;
         Option use = Toggle("Own bar instead of the taskbar", () => bar.Enabled, on => { bar.Enabled = on; Rebuild(); });
-        if (!bar.Enabled) return new List<Option> { use };
+        if (!bar.Enabled) return new List<Option> { use, new Option { Head = "What it does", Words = true, Name = "A bar in the look of KB.Home, with your programs, the time, the sound and what Windows wants to tell. It can lie at any edge, show only when you need it, and be shaped as you like. The taskbar in Windows comes back when you switch it off." } };
         var list = new List<Option>
         {
             use,
@@ -966,6 +983,7 @@ class MenuWindow : Window
             Choose("Apps on the home screen", "menuHome"),
             Choose("Folders and Windows", "menuFolders"),
             Choose("All apps", "menuAll"),
+            Choose("Files when you search", "menuFiles"),
             Choose("Search the web with", "menuWeb", "Google", "Bing", "DuckDuckGo", "Off"),
             Under("Hidden apps", HiddenApps())
         };
@@ -978,13 +996,20 @@ class MenuWindow : Window
             Toggle("Start with Windows", () => Desktop.Autostart, on => Desktop.Autostart = on),
             Toggle("Desktop icons", () => Program.IconsShown(), on => Program.ShowIcons(on)),
             new Option { Name = "Key that opens this menu", Value = () => HomeWindow.MenuKey, Change = step => home.ChangeMenuKey() },
-            new Option { Head = "Games and apps", Name = "Edit the game list", Run = delegate { Process.Start("notepad.exe", "\"" + Path.Combine(home.Folder, "games.txt") + "\""); } },
-            new Option { Name = "Look for new games and apps", Run = delegate { AppEntry.ReadStartMenu(); home.ReloadAll(); hint.Text = "Done"; } },
+            new Option { Head = "Games and apps", Name = "Edit the game list", Out = true, Run = delegate { Process.Start(Ui.Tool("notepad.exe"), "\"" + Path.Combine(home.Folder, "games.txt") + "\""); } },
+            new Option { Name = "Look for new games and apps", Run = LookAgain },
             new Option { Head = "Copy of your settings", Name = "Save a copy", Value = () => "In your Downloads folder", Run = SaveCopy },
             new Option { Name = "Use a copy", Value = () => chosenCopy == null ? "Choose the file" : "Press again to use it", Run = UseCopy },
             new Option { Head = "", Name = "Show the welcome guide", Run = delegate { Hide(); home.OpenGuide(); } },
             VersionRow()
         };
+    }
+
+    async void LookAgain()
+    {
+        hint.Text = "Looking\u2026";
+        try { await Task.Run(new Action(AppEntry.ReadStartMenu)); home.ReloadAll(); hint.Text = AppEntry.Silent ? "The Start menu does not answer. The games were looked for again." : "Done"; }
+        catch (Exception e) { hint.Text = "Could not look: " + e.Message; }
     }
 
     string chosenCopy;   // a file that waits for a second press
@@ -1014,7 +1039,7 @@ class MenuWindow : Window
             bool chosen = ask.ShowDialog(home) == true;
             Open("System");
             if (!chosen) return;
-            try { Copies.Read(ask.FileName); chosenCopy = ask.FileName; said = "It takes the place of your look, widgets, notes, apps and games list."; } catch (Exception e) { said = e.Message; }
+            try { Copies.Read(ask.FileName); chosenCopy = ask.FileName; said = "It takes the place of your look, widgets, notes, apps and games list. Only use a copy you made yourself: its tiles can open anything on this PC."; } catch (Exception e) { said = e.Message; }
         }
         else
         {
@@ -1054,13 +1079,12 @@ class MenuWindow : Window
     {
         var file = new AppList(Path.Combine(home.Folder, "apps.txt"));
         var list = new List<Option>();
-        hint.Text = "Enter adds or removes an app    Left and right move its place in the row";
         foreach (string[] entry in file.Entries)
         {
             string[] mine = entry;
             list.Add(new Option
             {
-                Head = list.Count == 0 ? "In the row" : null,
+                Head = list.Count == 0 ? "In the row" : null, Keys = "Left and right to move it in the row    Enter to take it out",
                 Name = mine[0], Value = () => "Place " + (file.Entries.IndexOf(mine) + 1),
                 Change = delegate(int step)
                 {
@@ -1080,7 +1104,7 @@ class MenuWindow : Window
             string key = "game " + mine[0];
             list.Add(new Option
             {
-                Name = mine[0], Value = () => armed == key ? "Press again to remove" : "Remove from the list",
+                Name = mine[0], Keys = "Enter to remove it", Value = () => armed == key ? "Press again to remove" : "Remove from the list",
                 Run = delegate { if (!Sure(key)) return; games.Entries.Remove(mine); games.Save(); home.ReloadAll(); Rebuild(); }
             });
         }
@@ -1089,7 +1113,7 @@ class MenuWindow : Window
         {
             string app = name;
             if (file.Entries.Any(e => string.Equals(e[1], "app:" + app, StringComparison.OrdinalIgnoreCase))) continue;
-            list.Add(new Option { Head = head, Name = app, Value = () => "Add", Run = delegate { file.Entries.Add(new[] { app, "app:" + app }); file.Save(); home.ReloadApps(); row++; Rebuild(); } });   // the row above grew by one
+            list.Add(new Option { Head = head, Name = app, Keys = "Enter to add it", Value = () => "Add", Run = delegate { file.Entries.Add(new[] { app, "app:" + app }); file.Save(); home.ReloadApps(); row++; Rebuild(); } });   // the row above grew by one
             head = null;
         }
         return list;
@@ -1120,7 +1144,7 @@ class MenuWindow : Window
         };
     }
 
-    static void Shutdown(string args) { Process.Start(new ProcessStartInfo("shutdown.exe", args) { CreateNoWindow = true, UseShellExecute = false }); }
+    static void Shutdown(string args) { Process.Start(new ProcessStartInfo(Ui.Tool("shutdown.exe"), args) { CreateNoWindow = true, UseShellExecute = false }); }
 }
 
 // A list of apps, such as the row on the home screen. Keeps the comment lines at the top.
@@ -1130,7 +1154,7 @@ class AppList
     readonly List<string> comments = new List<string>();
     public readonly List<string[]> Entries = new List<string[]>();
 
-    public AppList(string file) : this(File.ReadAllLines(file, Encoding.UTF8), lines => File.WriteAllLines(file, lines)) { }
+    public AppList(string file) : this(File.Exists(file) ? File.ReadAllLines(file, Encoding.UTF8) : new string[0], lines => Files.Write(file, string.Concat(lines.Select(l => l + "\r\n")))) { }
     public AppList(IEnumerable<string> lines, Action<IEnumerable<string>> save)
     {
         keep = save;
@@ -1159,9 +1183,17 @@ static class Desktop
     // The same shortcut as autostart.ps1 makes.
     static readonly string Link = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "KB.Home.lnk");
 
+    // Settings and Task Manager leave the shortcut where it is when they switch it off. They note it here: the first byte is odd then.
+    const string Notes = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
+    public static bool SwitchedOff(object note) { var bytes = note as byte[]; return bytes != null && bytes.Length > 0 && bytes[0] % 2 == 1; }
+
     public static bool Autostart
     {
-        get { return File.Exists(Link); }
+        get
+        {
+            if (!File.Exists(Link)) return false;
+            using (RegistryKey notes = Registry.CurrentUser.OpenSubKey(Notes)) return notes == null || !SwitchedOff(notes.GetValue(Path.GetFileName(Link)));
+        }
         set
         {
             if (!value) { File.Delete(Link); return; }
@@ -1170,6 +1202,7 @@ static class Desktop
             dynamic shortcut = shell.CreateShortcut(Link);
             shortcut.TargetPath = self; shortcut.WorkingDirectory = Path.GetDirectoryName(self); shortcut.Description = "KB.Home";
             shortcut.Save();
+            using (RegistryKey notes = Registry.CurrentUser.OpenSubKey(Notes, true)) if (notes != null) notes.DeleteValue(Path.GetFileName(Link), false);
         }
     }
 

@@ -139,6 +139,7 @@ class DesktopWindow : Window
             pos.after = Lifted ? BarWindow.Roof(all) : new IntPtr(1); pos.flags &= ~4u;
             Marshal.StructureToPtr(pos, l, false);
         }
+        if (Ui.Closing(msg, w)) handled = true;   // Alt+F4 does not take the desktop away
         return IntPtr.Zero;
     }
 }
@@ -171,8 +172,8 @@ class Level : Grid
         {
             if (!Dragging) return;
             Value = e.GetPosition(this).X / Width;
-            if ((DateTime.Now - sent).TotalMilliseconds < 120) return;
-            sent = DateTime.Now; set(level);
+            if ((DateTime.UtcNow - sent).TotalMilliseconds < 120) return;
+            sent = DateTime.UtcNow; set(level);
         };
         MouseLeftButtonUp += delegate { if (!Dragging) return; Dragging = false; ReleaseMouseCapture(); set(level); };
         LostMouseCapture += delegate { Dragging = false; };
@@ -269,8 +270,8 @@ class SideWindow : DesktopWindow
         ContextMenu = click;
 
         KeyDown += delegate(object s, KeyEventArgs e) { if (Lifted && e.Key == Key.Escape && !(e.OriginalSource is TextBox)) { Lower(); e.Handled = true; } };
-        lights.Changed += Shine;
-        Closed += delegate { lights.Changed -= Shine; Board.Close(); };
+        lights.Changed += Answered;
+        Closed += delegate { lights.Changed -= Answered; Board.Close(); };
         Shine();
     }
 
@@ -295,8 +296,15 @@ class SideWindow : DesktopWindow
     // What the home screen reports, also readable while the main monitor shows the console.
     public readonly TextBlock Message = new TextBlock { FontSize = 22, MaxWidth = 1000, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 22, 80, 0) };
 
+    // KB.Setup answers every few seconds, and nearly always the same. Only something new is worth colouring everything again for: it
+    // also makes the lists of windows and drives anew, and goes on during a game.
+    string shone;
+    string Lit { get { return Ui.Room + " " + lights.Online + " " + lights.Power; } }
+    void Answered() { if (Lit != shone) Shine(); }
+
     void Shine()
     {
+        shone = Lit;
         Color c = Ui.Room;
         bool shining = Board.Any && (Look.Accent != null || lights.Online && lights.Power);
         Shade.Opacity = Board.Any ? 1 : 0;   // it is there for what stands on the screen
@@ -399,13 +407,14 @@ class Load
     public static bool HasGpu { get { Read(); return !others || Cards.Any; } }
     static IntPtr gpu;
     static bool others;
+    static int silent;   // how many times in a row NVIDIA's file had no answer
 
     public static Load Read()
     {
         // Several widgets ask for this at the same moment.
-        if (last != null && (DateTime.Now - read).TotalSeconds < 1.5) return last;
+        if (last != null && (DateTime.UtcNow - read).TotalSeconds < 1.5) return last;
         var now = last = new Load();
-        read = DateTime.Now;
+        read = DateTime.UtcNow;
         long idle, kernel, user;
         GetSystemTimes(out idle, out kernel, out user);   // kernel time includes idle time
         long total = kernel + user;
@@ -426,7 +435,8 @@ class Load
         {
             if (gpu == IntPtr.Zero && (nvmlInit_v2() != 0 || nvmlDeviceGetHandleByIndex_v2(0, out gpu) != 0)) { others = true; return; }
             ulong rates;
-            if (nvmlDeviceGetUtilizationRates(gpu, out rates) == 0) now.Gpu = (uint)rates;
+            if (nvmlDeviceGetUtilizationRates(gpu, out rates) == 0) { now.Gpu = (uint)rates; silent = 0; }
+            else if (++silent > 4) { others = true; return; }   // after an update of the driver it never answers again
             nvmlDeviceGetTemperature(gpu, 0, out now.GpuHeat);
         }
         catch (DllNotFoundException) { others = true; }

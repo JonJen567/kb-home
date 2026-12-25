@@ -406,6 +406,10 @@ class TrayWindow : Window
         hint.TextWrapping = TextWrapping.Wrap; hint.Margin = new Thickness(4, 0, 4, 14);
         var all = new StackPanel();
         all.Children.Add(top); all.Children.Add(hint); all.Children.Add(kinds);
+        // Apart from the widgets, as it takes away what was made here.
+        Border back = Chip("\uE777", "Back to the standard", false, delegate { board.Standard(); });
+        back.Background = Ui.Fill(1); back.HorizontalAlignment = HorizontalAlignment.Left; back.Margin = new Thickness(4, 6, 4, 0);
+        all.Children.Add(new Border { Height = 1, Background = Ui.Fill(26), Margin = new Thickness(4, 14, 4, 0) }); all.Children.Add(back);
         Content = Ui.Round(new Border { Padding = new Thickness(24), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = all }, 28);
         board.Edited += List;
         Closed += delegate { board.Edited -= List; };
@@ -449,6 +453,5 @@ class TrayWindow : Window
             if (!k.Fits(board.Home) || board.Has(k.Id)) continue;
             kinds.Children.Add(Chip(k.Glyph, k.Name, false, delegate { if (!board.Add(k.Id)) hint.Text = "There is no room for " + k.Name + ". Remove one or make one smaller."; }));
         }
-        kinds.Children.Add(Chip("", "Back to the standard", false, board.Standard));
     }
 }

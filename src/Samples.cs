@@ -140,7 +140,7 @@ class Sample : FrameworkElement
             Brush panel = Down(t.Top, t.Bottom), ink = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 170), accent = Ui.Solid(t.Own ?? Ui.Lamps);
             if (on("topLine")) TopLine(dc, panel, ink, 1920);
             double corner = text("corners") == "Square" ? 0.12 : text("corners") == "Soft" ? 0.55 : 1;
-            if (text("barShow") == "At the edge") Box(dc, ink, 760, 1062, 400, 8, 4);
+            if (text("barShow") == "At the edge") Box(dc, ink, 660, 1034, 600, 26, 13);   // larger than it is, or it would not be seen
             if (text("barShow") == "Always") Bar(dc, s, t, Full(((SolidColorBrush)accent).Color), corner, 1920, 1080, 7);
             dc.Pop();
         });

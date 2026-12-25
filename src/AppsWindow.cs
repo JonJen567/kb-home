@@ -45,8 +45,8 @@ static class WindowsKey
                 else if (down)
                 {
                     // The release is never seen after Windows+L, so an old press does not count as still held.
-                    if (!held || (DateTime.Now - lastDown).TotalSeconds > 1) alone = true;
-                    held = true; lastDown = DateTime.Now;
+                    if (!held || (DateTime.UtcNow - lastDown).TotalSeconds > 1) alone = true;
+                    held = true; lastDown = DateTime.UtcNow;
                 }
                 else
                 {
@@ -69,11 +69,11 @@ static class WindowsKey
 // The app menu: search and every app, in the look of the home screen. Opens with the Windows key.
 class AppsWindow : Window
 {
-    class Tile { public Brush Rest; public string Name, Path; public Action Run; public Border Box; public string App; }   // App: its name in the Start menu
+    class Tile { public Brush Rest; public string Name, Path; public Action Run, Open; public Border Box; public string App, File; }   // App: its name in the Start menu. File: where a file or folder that was found lies. Open: opens it, also where a press only shows it
 
     readonly HomeWindow home;
     readonly TextBox search = new TextBox { FontSize = 22, Foreground = Ui.Fore, CaretBrush = Ui.Fore, Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
-    readonly TextBlock empty = new TextBlock { Text = "Search apps", FontSize = 22, Opacity = 0.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0), IsHitTestVisible = false };
+    readonly TextBlock empty = new TextBlock { FontSize = 22, Opacity = 0.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0), IsHitTestVisible = false };
     readonly TextBlock hint = new TextBlock { FontSize = 15, Opacity = 0.65, Margin = new Thickness(4, 16, 0, 0) };
     readonly WrapPanel area = new WrapPanel();
     readonly ScrollViewer scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Focusable = false };
@@ -88,8 +88,15 @@ class AppsWindow : Window
     string listed = "";
     DateTime read;
     bool reading, late;   // late: a new list is ready, and shown the next time
+    List<FileSearch.Hit> files = new List<FileSearch.Hit>();   // those that show now
+    readonly List<UIElement> fileParts = new List<UIElement>();
+    List<Tile> further = new List<Tile>();   // the last ones in a search: File Explorer and the web
+    string wanted = "";   // what files are looked for by now. Empty when none are
+    bool asking, askingWider, moved, off, closed;   // moved: someone chose another tile than the first. off: without the index of Windows
+    System.Drawing.Point mouse;   // where it lay on the screen
     public IntPtr Handle;
-    const string Hint = "Type to search    Arrows to choose    Enter to open    Esc to close";
+    const string Hint = "Type to search    Arrows to choose    Enter to open    Esc to close", FileHint = "Enter to open    Ctrl+Enter to show where it is    Esc to close",
+        RunHint = "Enter to show where it is, and open it from there    Esc to close", OffHint = "Windows' search does not answer, so only your own folders were searched";
 
     public AppsWindow(HomeWindow owner)
     {
@@ -106,7 +113,6 @@ class AppsWindow : Window
         var box = new Border { Height = 60, Padding = new Thickness(24, 0, 24, 0), Background = Ui.Groove, BorderBrush = Ui.Edge, BorderThickness = new Thickness(1), Cursor = Cursors.IBeam, Child = line };
         Ui.Round(box, 30);
         box.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; search.Focus(); };
-        System.Windows.Automation.AutomationProperties.SetName(search, "Search apps");
         Border power = HomeWindow.Click(HomeWindow.RoundButton(new TextBlock { Text = "\uE7E8" }, 60), "Power", delegate { home.Menu.Open("Power"); });
         power.Margin = new Thickness(14, 0, 0, 0);
 
@@ -124,9 +130,15 @@ class AppsWindow : Window
         System.Windows.Documents.TextElement.SetForeground(choices.Child, Ui.Fore); Fonts.Wear((FrameworkElement)choices.Child);
         search.TextChanged += delegate { Filter(); };
         PreviewKeyDown += OnKey;
+        Ui.KeepOpen(this, Leave);
         Deactivated += delegate { Hide(); };
         // The list is read again after the menu has closed: that starts other programs, and tiles must not move while someone looks at them.
-        IsVisibleChanged += delegate { if (!IsVisible && !Ui.Still) Dispatcher.BeginInvoke(new Action(Refresh), DispatcherPriority.ApplicationIdle); };
+        IsVisibleChanged += delegate
+        {
+            if (IsVisible || Ui.Still) return;
+            closed = true; wanted = ""; FileSearch.Forget();   // looking ends here, and nothing of it is kept
+            Dispatcher.BeginInvoke(new Action(Refresh), DispatcherPriority.ApplicationIdle);
+        };
         WindowsKey.Enabled = OnWindowsKey;
     }
 
@@ -151,6 +163,7 @@ class AppsWindow : Window
         new[] { "Music folder", "\uE8D6", "", "shell:My Music", "" },
         new[] { "Installed apps", "\uE71D", "uninstall remove programs", "ms-settings:appsfeatures", "shell:::{7B81BE6A-CE2B-4676-A29E-EB907A5126C5}" },
         new[] { "Windows Update", "\uE895", "", "ms-settings:windowsupdate", "" },
+        new[] { "Searching Windows", "\uE773", "index find files", "ms-settings:cortana-windowssearch", "" },
         new[] { "Control Panel", "\uE90F", "", "control.exe", "@shell32.dll,-4161" }
     };
     static string[] local = new string[0];   // what Windows calls them on this PC
@@ -181,7 +194,9 @@ class AppsWindow : Window
         if (late) { late = false; Fill(); }
         Shape();
         Favourites();
-        search.Text = ""; Filter();
+        empty.Text = Look.On("menuFiles") ? "Search apps and files" : "Search apps";
+        System.Windows.Automation.AutomationProperties.SetName(search, empty.Text);
+        closed = false; search.Text = ""; Filter();
         hint.Text = Hint;
         Ui.Appear(this); home.Bar.Raise(); Activate();
         Native.ToFront(Handle);
@@ -238,7 +253,7 @@ class AppsWindow : Window
     // Reads the Start menu and draws missing icons, both in separate copies of this program.
     public async void Refresh()
     {
-        if (reading || (DateTime.Now - read).TotalMinutes < 2) return;
+        if (reading || (DateTime.UtcNow - read).TotalMinutes < 2) return;
         reading = true;
         try
         {
@@ -249,9 +264,10 @@ class AppsWindow : Window
                 using (Process icons = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--icons") { UseShellExecute = false })) icons.WaitForExit(60000);
             });
             if (!IsVisible || all.Count == 0) Fill(); else late = true;
+            if (!AppEntry.Silent) home.FirstLists();
         }
         catch (Exception e) { hint.Text = "Could not read the list of apps: " + e.Message; }
-        read = DateTime.Now; reading = false;
+        read = DateTime.UtcNow; reading = false;
     }
 
     // Makes the tiles, but only when an app was added, removed or got its icon.
@@ -300,10 +316,11 @@ class AppsWindow : Window
         return picture;
     }
 
-    Tile MakeTile(string name, string path, ImageSource icon, Action run, string glyph = null)
+    // With "where" it is a line of its own kind, in every view: the names of files are long, and the same name can lie in two places.
+    Tile MakeTile(string name, string path, ImageSource icon, Action run, string glyph = null, string where = null)
     {
-        double size = IconSize;
-        bool cards = Cards, lines = Lines || cards;
+        double size = where != null ? 32 : IconSize;
+        bool cards = Cards && where == null, lines = Lines || cards || where != null;
         // As many beside each other as fit, drawn out so that no strip stays empty.
         int across = cards ? Math.Max(1, (int)Math.Round(inner / 300)) : lines ? Math.Max(1, (int)Math.Round(inner / 480)) : Math.Max(3, (int)Math.Round(inner / (size + 110)));
         FrameworkElement face = Face(name, icon, glyph, size);
@@ -313,7 +330,22 @@ class AppsWindow : Window
         {
             var row = new DockPanel();
             DockPanel.SetDock(face, Dock.Left);
-            row.Children.Add(face); row.Children.Add(text);
+            row.Children.Add(face);
+            if (where == null) row.Children.Add(text);
+            else
+            {
+                // The ending is a part of its own, as it tells what a file is: only what stands before it gives way when there is no room.
+                string end = FileKind.Tail(name);
+                text.Text = name.Substring(0, name.Length - end.Length);
+                var last = new TextBlock { Text = end, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
+                var whole = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
+                DockPanel.SetDock(last, Dock.Right);
+                whole.Children.Add(last); whole.Children.Add(text);
+                var both = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                both.Children.Add(whole);
+                both.Children.Add(new TextBlock { Text = where, FontSize = 13, Foreground = Ui.Soft, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(14, 1, 0, 0) });
+                row.Children.Add(both);
+            }
             all = row;
         }
         else
@@ -325,12 +357,20 @@ class AppsWindow : Window
         var tile = new Tile { Name = name, Path = path, Run = run };
         double gap = cards ? 5 : lines ? 1 : 3;
         Brush rest = cards ? Ui.Fill(14) : Ui.Fill(1);   // a card shows before the mouse is there
-        tile.Box = new PressBox { Width = Math.Floor(inner / across) - 2 * gap, Height = cards ? size + 30 : lines ? size + 16 : size + 72, Margin = new Thickness(gap), Padding = new Thickness(cards ? 14 : lines ? 10 : 8, 0, 8, 0), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Background = rest, Cursor = Cursors.Hand, Child = all };
+        tile.Box = new PressBox { Width = Math.Floor(inner / across) - 2 * gap, Height = where != null ? 56 : cards ? size + 30 : lines ? size + 16 : size + 72, Margin = new Thickness(gap), Padding = new Thickness(cards ? 14 : lines ? 10 : 8, 0, 8, 0), BorderThickness = new Thickness(2), BorderBrush = Brushes.Transparent, Background = rest, Cursor = Cursors.Hand, Child = all };
         tile.Rest = rest;
         Ui.Round(tile.Box, cards ? 18 : lines ? 12 : 20);
         tile.Box.ToolTip = name;
-        System.Windows.Automation.AutomationProperties.SetName(tile.Box, name);
-        tile.Box.MouseMove += delegate { if (chosen != tile) Choose(tile, false); };
+        System.Windows.Automation.AutomationProperties.SetName(tile.Box, string.IsNullOrEmpty(where) ? name : name + ", " + where);
+        // Windows also tells of a mouse that lies still when something new comes under it. That chooses nothing, or Enter would open
+        // another one than the first.
+        tile.Box.MouseMove += delegate
+        {
+            System.Drawing.Point at = System.Windows.Forms.Cursor.Position;
+            if (at == mouse) return;
+            mouse = at;
+            if (chosen != tile) { moved = true; Choose(tile, false); }
+        };
         tile.Box.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e) { e.Handled = true; Launch(tile); };
         Ui.Press(tile.Box);
         tile.Box.MouseRightButtonUp += delegate { Offer(tile); };
@@ -362,8 +402,9 @@ class AppsWindow : Window
     {
         string query = search.Text.Trim();
         empty.Visibility = search.Text == "" ? Visibility.Visible : Visibility.Collapsed;
-        area.Children.Clear();
+        area.Children.Clear(); fileParts.Clear();
         shown = new List<Tile>();
+        moved = false; wanted = ""; mouse = System.Windows.Forms.Cursor.Position;
         if (query == "")
         {
             List<Tile> recent = Look.On("menuRecent") ? Recent() : new List<Tile>();
@@ -372,21 +413,129 @@ class AppsWindow : Window
             if (Look.On("menuHome") && favourites.Count > 0) { Heading("Home screen"); Add(favourites); }
             if (Look.On("menuFolders")) { Heading("Folders and Windows"); Add(windows.Take(12).ToList()); }
             if (Look.On("menuAll")) { Heading("All apps"); Add(all.Where(t => !hidden.Contains(t.Name)).ToList()); }
-            if (shown.Count == 0) area.Children.Add(new TextBlock { Text = "Type the name of an app, a folder or a setting.", Width = inner - 20, FontSize = 17, Foreground = Ui.Soft, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 8, 10, 0) });
+            if (shown.Count == 0) area.Children.Add(new TextBlock { Text = Look.On("menuFiles") ? "Type the name of an app, a file or a setting." : "Type the name of an app, a folder or a setting.", Width = inner - 20, FontSize = 17, Foreground = Ui.Soft, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 8, 10, 0) });
         }
         else
         {
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             string sum = Sum.Of(query), web = Look.Text("menuWeb");
+            bool look = !closed && Look.On("menuFiles") && sum == null && query.Length >= FileSearch.Letters;
             if (sum != null) Add(new List<Tile> { MakeTile("= " + sum, "", null, delegate { Clipboard.SetText(sum); home.Tell("Copied " + sum); }, "\uE8EF") });
             Add(favourites.Concat(windows).Concat(all).Where(t => names.Add(t.Name)).Select(t => Tuple.Create(Score(t.Name, t.Path, query), t))
                 .Where(t => t.Item1 >= 0).OrderBy(t => t.Item1).ThenBy(t => t.Item2.Name.Length).Select(t => t.Item2).ToList());
-            if (query.Length > 1) Add(home.Menu.Find(query).Select(f => MakeTile(f.Item1 + ": " + f.Item2, "", null, delegate { home.Menu.Open(f.Item1, f.Item2); }, "\uE713")).ToList());
-            Add(new List<Tile> { MakeTile("Search files", "", null, delegate { Ui.Start("search-ms:query=" + Uri.EscapeDataString(query)); }, "\uE8B7") });
-            if (web != "Off" && sum == null) Add(new List<Tile> { MakeTile("Search with " + web, "", null, delegate { Ui.Start(WebSearch(web, query)); }, "\uE774") });
+            if (query.Length > 1) Add(home.Menu.Find(query).Where(f => f.Item1 != "Apps" || !names.Contains(f.Item2)).Select(f => MakeTile(f.Item1 + ": " + f.Item2, "", null, delegate { home.Menu.Open(f.Item1, f.Item2); }, "\uE713")).ToList());
+            further = new List<Tile> { MakeTile(Look.On("menuFiles") ? "Search in Explorer" : "Search files", "", null, delegate { Ui.Start("search-ms:query=" + Uri.EscapeDataString(query)); }, "\uE8B7") };
+            if (web != "Off" && sum == null) further.Add(MakeTile("Search with " + web, "", null, delegate { Ui.Start(WebSearch(web, query)); }, "\uE774"));
+            Add(further);
+            // Those that still fit stay until the answer is here, so that nothing blinks while someone types.
+            files = look ? files.Where(f => FileSearch.Fit(FileSearch.Shown(f), query) >= 0).ToList() : new List<FileSearch.Hit>();
+            if (look) { wanted = query; ShowFiles(); }
         }
+        if (wanted == "") files = new List<FileSearch.Hit>();
         scroll.ScrollToTop();
         Choose(shown.FirstOrDefault(), false);
+        if (wanted != "") LookForFiles();
+    }
+
+    // ---- Files and folders by name. They come a moment after the rest, above what is always last. ----
+
+    async void LookForFiles()
+    {
+        if (FileSearch.AtOnce) { Take(FileSearch.Source(wanted, false)); return; }
+        if (asking) return;   // when it is done with what was typed before, it goes on with this
+        asking = true;
+        try
+        {
+            for (string done = ""; wanted != done && wanted != ""; )
+            {
+                string query = done = wanted;
+                FileSearch.Answer got = await Task.Run(() => FileSearch.Source(query, false));
+                if (wanted != query) continue;
+                Take(got);
+                if (!got.Off && files.Count < FileSearch.Most && query.Length > 2) LookWider();
+            }
+        }
+        finally { asking = false; }
+    }
+
+    // Few were found, so the middle of words is looked through too. That can take seconds, so it waits until the typing stops,
+    // and what is typed meanwhile does not wait for it.
+    async void LookWider()
+    {
+        if (askingWider) return;
+        askingWider = true;
+        try
+        {
+            for (string done = ""; wanted != done && wanted.Length > 2; )
+            {
+                string query = done = wanted;
+                await Task.Delay(250);
+                if (wanted != query || files.Count >= FileSearch.Most) continue;
+                FileSearch.Answer got = await Task.Run(() => FileSearch.Source(query, true));
+                if (wanted != query) continue;
+                // They come below those that are there, so that Enter never opens another one than the eye was on.
+                got.Hits.RemoveAll(h => files.Any(f => f.Path.Equals(h.Path, StringComparison.OrdinalIgnoreCase)));
+                got.Hits.InsertRange(0, files);
+                Take(got);
+            }
+        }
+        finally { askingWider = false; }
+    }
+
+    void Take(FileSearch.Answer got)
+    {
+        // A shortcut on the desktop to an app that is shown already says nothing new.
+        var apps = new HashSet<string>(shown.Where(t => t.File == null).Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+        List<FileSearch.Hit> now = got.Hits.Where(h => !FileSearch.Link(h) || !apps.Contains(FileSearch.Shown(h))).Take(FileSearch.Most).ToList();
+        off = got.Off;
+        bool same = now.Select(h => h.Path).SequenceEqual(files.Select(h => h.Path));
+        files = now;
+        if (!same || fileParts.Count == 0) ShowFiles();
+        Tell();
+    }
+
+    // The line at the bottom goes along with what is chosen, unless it has something else to tell.
+    void Tell()
+    {
+        if (hint.Text != Hint && hint.Text != FileHint && hint.Text != RunHint && hint.Text != OffHint) return;
+        hint.Text = chosen != null && chosen.File != null ? (chosen.Run == chosen.Open ? FileHint : RunHint) : off && wanted != "" ? OffHint : Hint;
+    }
+
+    void ShowFiles()
+    {
+        string kept = chosen != null ? chosen.File : null;
+        bool first = !moved && (chosen == null || kept != null || further.Contains(chosen));   // no app fits, so the first file is the best there is
+        mouse = System.Windows.Forms.Cursor.Position;
+        foreach (UIElement part in fileParts) area.Children.Remove(part);
+        fileParts.Clear();
+        shown.RemoveAll(t => t.File != null);
+        if (files.Count > 0)
+        {
+            List<Tile> rows = files.Select(FileTile).ToList();
+            int at = area.Children.IndexOf(further[0].Box);
+            fileParts.Add(Headline("Files", at == 0));
+            fileParts.AddRange(rows.Select(t => t.Box));
+            fileParts.Add(new Border { Width = inner - 12, Height = 14 });   // what follows begins on a line of its own
+            foreach (UIElement part in fileParts) area.Children.Insert(at++, part);
+            shown.InsertRange(shown.IndexOf(further[0]), rows);
+        }
+        if (first) Choose(shown.FirstOrDefault(), false);
+        else if (kept != null) Choose(shown.FirstOrDefault(t => t.File == kept) ?? shown.FirstOrDefault(), false);
+    }
+
+    Tile FileTile(FileSearch.Hit hit)
+    {
+        string path = hit.Path, where = hit.Where ?? "";
+        bool folder = hit.Folder, opens = FileSearch.Opens(hit);
+        Action open = delegate { if (folder) Ui.OpenFolder(path); else Ui.Start(path); };
+        Tile one = MakeTile(FileSearch.Shown(hit), "", null, opens ? open : delegate { Ui.ShowInFolder(path); }, FileSearch.Glyph(hit), opens ? where : where == "" ? "A press shows where it is" : "A press shows it in " + where);
+        one.File = path; one.Open = open; one.Box.ToolTip = FileKind.Shown(path);
+        return one;
+    }
+
+    void ShowWhere(Tile tile)
+    {
+        try { Ui.ShowInFolder(tile.File); Sounds.Play("open"); Hide(); } catch (Exception e) { hint.Text = "Could not open its folder: " + e.Message; }
     }
 
     public static string WebSearch(string with, string query) { return (with == "Bing" ? "https://www.bing.com/search?q=" : with == "DuckDuckGo" ? "https://duckduckgo.com/?q=" : "https://www.google.com/search?q=") + Uri.EscapeDataString(query); }
@@ -418,10 +567,18 @@ class AppsWindow : Window
 
     void Offer(Tile tile)
     {
-        if (tile.App == null) return;
+        if (tile.App == null && tile.File == null) return;
         string app = tile.App;
         options.Children.Clear();
         Action<string, string, Action> add = (glyph, name, run) => options.Children.Add(BarWindow.Choice(glyph, name, delegate { choices.IsOpen = false; run(); }));
+        if (tile.File != null)
+        {
+            options.Children.Add(BarWindow.Words(FileKind.Shown(tile.Name, 34), 0.65));
+            add("\uE8A7", "Open", delegate { Launch(tile, tile.Open); });
+            add("\uE838", "Show where it is", delegate { ShowWhere(tile); });
+            choices.IsOpen = true;
+            return;
+        }
         var row = new AppList(Path.Combine(home.Folder, "apps.txt"));
         AppList bar = home.Bar.KeptList;
         bool hidden = Hidden().Contains(app);
@@ -432,7 +589,8 @@ class AppsWindow : Window
         choices.IsOpen = true;
     }
 
-    void Heading(string text) { area.Children.Add(new TextBlock { Text = text, Width = inner - 12, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Ui.Soft, Margin = new Thickness(10, area.Children.Count == 0 ? 0 : 18, 0, 8) }); }
+    void Heading(string text) { area.Children.Add(Headline(text, area.Children.Count == 0)); }
+    TextBlock Headline(string text, bool first) { return new TextBlock { Text = text, Width = inner - 12, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Ui.Soft, Margin = new Thickness(10, first ? 0 : 18, 0, 8) }; }
 
     void Add(List<Tile> tiles)
     {
@@ -448,6 +606,7 @@ class AppsWindow : Window
     {
         if (chosen != null) { chosen.Box.BorderBrush = Brushes.Transparent; chosen.Box.Background = chosen.Rest; }
         chosen = tile;
+        Tell();
         if (tile == null) return;
         tile.Box.BorderBrush = Ui.Fill(230); tile.Box.Background = Ui.Fill(34);
         if (follow) { if (tile.Box.TranslatePoint(new Point(0, 0), area).Y < 60) scroll.ScrollToTop(); else Ui.Seen(tile.Box); }
@@ -457,7 +616,7 @@ class AppsWindow : Window
     {
         int at = shown.IndexOf(chosen);
         if (at < 0) return;
-        Sounds.Play("move");
+        Sounds.Play("move"); moved = true;
         if (x != 0) { Choose(shown[Math.Max(0, Math.Min(shown.Count - 1, at + x))], true); return; }
         // Up and down go by position, because headings break the grid.
         Func<Tile, Point> place = t => t.Box.TranslatePoint(new Point(0, 0), area);
@@ -468,10 +627,10 @@ class AppsWindow : Window
         Choose(rest.Where(t => Math.Abs(t.Item2.Y - from.Y) < near + 1).OrderBy(t => Math.Abs(t.Item2.X - from.X)).First().Item1, true);
     }
 
-    void Launch(Tile tile)
+    void Launch(Tile tile, Action how = null)
     {
         if (tile == null) return;
-        try { tile.Run(); if (tile.App != null) Used("app:" + tile.App); Sounds.Play("open"); Hide(); } catch (Exception e) { hint.Text = "Could not open " + tile.Name + ": " + e.Message; }
+        try { (how ?? tile.Run)(); if (tile.App != null) Used("app:" + tile.App); Sounds.Play("open"); Hide(); } catch (Exception e) { hint.Text = "Could not open " + tile.Name + ": " + e.Message; }
     }
 
     void Leave() { Sounds.Play("back"); Hide(); }
@@ -484,7 +643,7 @@ class AppsWindow : Window
         else if (e.Key == Key.Left) Move(-1, 0);
         else if (e.Key == Key.Right) Move(1, 0);
         else if (e.Key == Key.Tab) Move(Keyboard.Modifiers == ModifierKeys.Shift ? -1 : 1, 0);
-        else if (e.Key == Key.Enter) { if (!e.IsRepeat) Launch(chosen); }
+        else if (e.Key == Key.Enter) { if (!e.IsRepeat) { if (Keyboard.Modifiers == ModifierKeys.Control && chosen != null && chosen.File != null) ShowWhere(chosen); else Launch(chosen); } }
         else if (e.Key == Key.Escape) { if (choices.IsOpen) choices.IsOpen = false; else Leave(); }
         else e.Handled = false;
     }

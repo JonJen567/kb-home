@@ -14,7 +14,7 @@ using Map = System.Collections.Generic.Dictionary<string, object>;
 // Talks to the KB.Setup app on this computer. It decides which lights belong to the room.
 class Lights
 {
-    public const string App = "http://127.0.0.1:7817";
+    public static string App = "http://127.0.0.1:7817";   // the tests put their own here
     public static string[] Effects = { "static", "breathe", "candle", "cycle", "wave", "blend", "music", "screen" };
     bool effectsRead;
     readonly string file;
@@ -57,56 +57,63 @@ class Lights
     public Lights(string folder)
     {
         file = Path.Combine(folder, "lights.json");
+        Load();
+    }
+
+    bool unread;   // the file is there, but could not be read. Then it is tried again before anything is done that it decides
+    void Load(int again = 5)
+    {
+        unread = false; Match = true;
         if (!File.Exists(file)) return;
+        string text = Files.Own(file, again);
+        if (text == null) { unread = true; Match = false; return; }
         try
         {
-            var saved = (Map)json.DeserializeObject(File.ReadAllText(file));
+            var saved = (Map)json.DeserializeObject(text);
             before = saved["before"] as Map; Match = (bool)saved["match"];
         }
         catch (Exception) { before = null; Match = false; }   // damaged, as after a power cut
     }
 
-    void Save() { Files.Write(file, json.Serialize(new Map { { "match", Match }, { "before", before } })); }
+    void Save() { if (!unread) Files.Write(file, json.Serialize(new Map { { "match", Match }, { "before", before } })); }
+
+    // What KB.Setup says there, or what it says to something sent there. An error when no answer comes in time.
+    async Task<string> Talk(string where, Map what = null)
+    {
+        using (var web = new WebClient { Proxy = null, Encoding = Encoding.UTF8 })
+        {
+            if (what == null) return await Web.Within(web, web.DownloadStringTaskAsync(App + where));
+            web.Headers["Content-Type"] = "application/json"; web.Headers["Origin"] = App;
+            return await Web.Within(web, web.UploadStringTaskAsync(App + where, json.Serialize(what)));
+        }
+    }
 
     // Reads the room's state, or changes it when a patch is given.
     async Task<Map> Call(Map patch)
     {
-        using (var web = new WebClient { Proxy = null, Encoding = Encoding.UTF8 })
+        string reply;
+        try { reply = await Talk("/api/state", patch); Online = true; }
+        catch (WebException e)
         {
-            string reply;
-            try
-            {
-                if (patch == null) reply = await web.DownloadStringTaskAsync(App + "/api/state");
-                else
-                {
-                    web.Headers["Content-Type"] = "application/json";
-                    web.Headers["Origin"] = App;
-                    reply = await web.UploadStringTaskAsync(App + "/api/state", json.Serialize(patch));
-                }
-                Online = true;
-            }
-            catch (WebException e)
-            {
-                Online = e.Response != null;
-                Changed();
-                throw new Exception(Online ? "KB.Setup refused the change" : "KB.Setup is not running");
-            }
-            var all = (Map)json.DeserializeObject(reply);
-            var state = (Map)all["state"];
-            Power = (bool)state["power"]; Color = (string)state["color"]; Effect = (string)state["effect"];
-            object palette;
-            string first = Color;
-            if ((Effect == "blend" || Effect == "music") && state.TryGetValue("palette", out palette) && ((object[])palette).Length > 0) first = (string)((object[])palette)[0];
-            try { Ui.SetRoom((System.Windows.Media.Color)ColorConverter.ConvertFromString(first)); } catch (FormatException) { }
-            Brightness = (int)state["brightness"]; Speed = (int)state["speed"];
-            var own = (Map)state["devices"];
-            object v;
-            Intensity = state.TryGetValue("intensity", out v) && v is int ? (int)v : (int?)null;
-            var lamps = all.TryGetValue("hue", out v) && v is Map && ((Map)v).TryGetValue("lights", out v) ? v as object[] : null;
-            Devices = Read(((object[])all["devices"]).Cast<Map>(), own, (lamps ?? new object[0]).OfType<Map>(), (Map)state["hue"], Brightness);
+            Online = e.Response != null;
             Changed();
-            return state;
+            throw new Exception(Online ? "KB.Setup refused the change" : "KB.Setup is not running");
         }
+        var all = (Map)json.DeserializeObject(reply);
+        var state = (Map)all["state"];
+        Power = (bool)state["power"]; Color = (string)state["color"]; Effect = (string)state["effect"];
+        object palette;
+        string first = Color;
+        if ((Effect == "blend" || Effect == "music") && state.TryGetValue("palette", out palette) && ((object[])palette).Length > 0) first = (string)((object[])palette)[0];
+        try { Ui.SetRoom((System.Windows.Media.Color)ColorConverter.ConvertFromString(first)); } catch (FormatException) { }
+        Brightness = (int)state["brightness"]; Speed = (int)state["speed"];
+        var own = (Map)state["devices"];
+        object v;
+        Intensity = state.TryGetValue("intensity", out v) && v is int ? (int)v : (int?)null;
+        var lamps = all.TryGetValue("hue", out v) && v is Map && ((Map)v).TryGetValue("lights", out v) ? v as object[] : null;
+        Devices = Read(((object[])all["devices"]).Cast<Map>(), own, (lamps ?? new object[0]).OfType<Map>(), (Map)state["hue"], Brightness);
+        Changed();
+        return state;
     }
 
     // The lights with what each of them has chosen for itself. One without a brightness of its own has the room's.
@@ -146,19 +153,15 @@ class Lights
         string now = Look.Theme.Name + "|" + Look.Text("accent") + "|" + Look.Text("corners") + "|" + Look.Text("size");
         if (now == worn && !always) return;
         worn = now;
-        using (var web = new WebClient { Proxy = null, Encoding = Encoding.UTF8 })
+        try
         {
-            try
-            {
-                var all = (Map)json.DeserializeObject(await web.DownloadStringTaskAsync(App + "/api/state"));
-                object had;
-                Map view = all.TryGetValue("view", out had) && had is Map ? (Map)had : new Map();
-                Dress(view);
-                web.Headers["Content-Type"] = "application/json"; web.Headers["Origin"] = App;
-                await web.UploadStringTaskAsync(App + "/api/view", json.Serialize(view));
-            }
-            catch (WebException) { worn = null; throw new Exception("KB.Setup is not running"); }
+            var all = (Map)json.DeserializeObject(await Talk("/api/state"));
+            object had;
+            Map view = all.TryGetValue("view", out had) && had is Map ? (Map)had : new Map();
+            Dress(view);
+            await Talk("/api/view", view);
         }
+        catch (WebException) { worn = null; throw new Exception("KB.Setup is not running"); }
     }
 
     static Map One(string key, object value) { return new Map { { key, value } }; }
@@ -168,15 +171,15 @@ class Lights
         bool now = Find();
         if (now != Installed) { Installed = now; Online = false; Appeared(); Changed(); }
         if (!Installed) return;
+        if (unread) Load(0);
         await Call(null);
         if (effectsRead) return;
-        effectsRead = true;
+        effectsRead = true;   // at once, so that the next look does not ask as well
+        string known;
+        try { known = await Talk("/color.js"); } catch (WebException e) { effectsRead = e.Response != null; throw; }   // no answer: asked again the next time
         // The app's own list, so effects added there show up here.
-        using (var web = new WebClient { Proxy = null })
-        {
-            var list = Regex.Match(await web.DownloadStringTaskAsync(App + "/color.js"), @"const EFFECTS = \[([^\]]+)\]");
-            if (list.Success) Effects = Regex.Matches(list.Groups[1].Value, "'(\\w+)'").Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
-        }
+        var list = Regex.Match(known, @"const EFFECTS = \[([^\]]+)\]");
+        if (list.Success) Effects = Regex.Matches(list.Groups[1].Value, "'(\\w+)'").Cast<Match>().Select(m => m.Groups[1].Value).ToArray();
     }
     public Task SetPower(bool on) { return Call(One("power", on)); }
     public Task SetBrightness(int percent) { return Call(One("brightness", Math.Max(1, Math.Min(100, percent)))); }
@@ -184,17 +187,9 @@ class Lights
     public Task SetEffect(string name) { return Call(One("effect", name)); }
 
     // To dark and off within so many minutes; 0 takes it back.
-    public Task FadeOut(int minutes) { return Tell("/api/fade", One("minutes", minutes)); }
+    public Task FadeOut(int minutes) { return Talk("/api/fade", One("minutes", minutes)); }
     // A timer with so many seconds left, of so many when it began; 0 takes it back.
-    public Task Count(int left, int whole) { return Tell("/api/timer", new Map { { "left", left }, { "whole", whole } }); }
-    async Task Tell(string where, Map what)
-    {
-        using (var web = new WebClient { Proxy = null, Encoding = Encoding.UTF8 })
-        {
-            web.Headers["Content-Type"] = "application/json"; web.Headers["Origin"] = App;
-            await web.UploadStringTaskAsync(App + where, json.Serialize(what));
-        }
-    }
+    public Task Count(int left, int whole) { return Talk("/api/timer", new Map { { "left", left }, { "whole", whole } }); }
     public Task SetIntensity(int percent) { return Call(One("intensity", Math.Max(1, Math.Min(100, percent)))); }
 
     static Map Each(Light light, Map change) { return Each(light.Kind, light.Ids, change); }
@@ -212,6 +207,7 @@ class Lights
     // A colour chosen by hand stops the lights from following the wallpaper.
     public async Task Pick(string hex)
     {
+        if (unread) Load();
         Match = false; before = null;
         Save();
         await Call(new Map { { "color", hex }, { "effect", "static" } });
@@ -220,6 +216,7 @@ class Lights
     // Recolours the room and keeps its effect, so a music effect goes on in the new colours.
     public async Task Show(string[] colors)
     {
+        if (unread) Load();
         if (!Match || !Installed) return;
         Map now = await Call(null);
         bool palette = now.ContainsKey("palette");
@@ -239,6 +236,7 @@ class Lights
     // Switching off puts back what was there before.
     public async Task SetMatch(bool on)
     {
+        if (unread) Load();
         if (!on && before != null) { await Call(before); before = null; }
         Match = on;
         Save();

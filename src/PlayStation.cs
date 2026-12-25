@@ -39,18 +39,31 @@ class PlayStation
         Read();
     }
 
+    static bool unread;   // the file is there, but could not be read
     static void Read()
     {
-        console = pc = 0; monitorId = ""; kind = "PS5"; fixedPc = false;
+        console = pc = 0; monitorId = ""; kind = "PS5"; fixedPc = unread = false;
         if (!System.IO.File.Exists(file)) return;
-        string[] p;
-        try { p = System.IO.File.ReadAllText(file).Trim().Split('|'); } catch (Exception) { return; }   // in use, or it may not be read
+        string text = Files.Own(file);
+        if (text == null) { unread = true; return; }
+        string[] p = text.Trim().Split('|');
         int.TryParse(p[0], out console);
         if (p.Length > 2) { int.TryParse(p[1], out pc); monitorId = p[2]; }
         if (p.Length > 3 && Array.IndexOf(Kinds, p[3]) >= 0) kind = p[3];
         fixedPc = p.Length > 4 && p[4] == "fixed";
     }
-    static void Save() { System.IO.File.WriteAllText(file, console + "|" + pc + "|" + monitorId + "|" + kind + (fixedPc ? "|fixed" : "")); }
+    static void Save()
+    {
+        if (unread)
+        {
+            // What was chosen since then counts, and the rest is as it is in the file.
+            int c = console, p = pc; string m = monitorId, k = kind; bool f = fixedPc;
+            Read();
+            if (c != 0) console = c; if (p != 0) pc = p; if (m != "") monitorId = m; if (k != "PS5") kind = k; fixedPc |= f;
+            if (unread) return;
+        }
+        Files.Write(file, console + "|" + pc + "|" + monitorId + "|" + kind + (fixedPc ? "|fixed" : ""));
+    }
 
     // Remote Play is what wakes the console, so without it a PS5 is only shown, as any other device.
     public static bool Possible
@@ -150,7 +163,7 @@ class PlayStation
             if (start < 0) return NoAnswer;
             int seen = await Task.Run(() =>
             {
-                for (DateTime end = DateTime.Now.AddMilliseconds(milliseconds); DateTime.Now < end; Thread.Sleep(Pause)) { int now = Ask(); if (now > 0 && now != start) return now; }
+                for (DateTime end = DateTime.UtcNow.AddMilliseconds(milliseconds); DateTime.UtcNow < end; Thread.Sleep(Pause)) { int now = Ask(); if (now > 0 && now != start) return now; }
                 return 0;
             });
             if (seen == 0) return "No other input was seen. Choose it from the list instead.";
@@ -165,11 +178,11 @@ class PlayStation
     async Task<bool> Wake()
     {
         OpenRemotePlay();
-        DateTime end = DateTime.Now.AddSeconds(100);
+        DateTime end = DateTime.UtcNow.AddSeconds(100);
         bool pressed = false;
         while (!skip)
         {
-            if (DateTime.Now > end)
+            if (DateTime.UtcNow > end)
             {
                 say(pressed ? "The PS5 did not turn on. Nothing was switched." : "Remote Play did not show your PS5. Nothing was switched.");
                 return false;
@@ -202,6 +215,14 @@ class PlayStation
 
     // ---- Console ----
 
+    // Something else that keeps sending to this place must not hold it here for ever.
+    static bool Answered(UdpClient udp)
+    {
+        var from = new IPEndPoint(IPAddress.Any, 0);
+        for (DateTime end = DateTime.UtcNow.AddSeconds(3); DateTime.UtcNow < end; ) if (Encoding.ASCII.GetString(udp.Receive(ref from)).StartsWith("HTTP/1.1 200")) return true;
+        return false;
+    }
+
     // Asks the home network for a console. A console in rest mode answers 620, one that is on answers 200.
     static bool IsOn()
     {
@@ -215,8 +236,7 @@ class PlayStation
                 {
                     udp.EnableBroadcast = true; udp.Client.ReceiveTimeout = 1500;
                     udp.Send(question, question.Length, new IPEndPoint(IPAddress.Broadcast, 9302));
-                    var from = new IPEndPoint(IPAddress.Any, 0);
-                    while (true) if (Encoding.ASCII.GetString(udp.Receive(ref from)).StartsWith("HTTP/1.1 200")) return true;
+                    if (Answered(udp)) return true;
                 }
             }
             catch (SocketException) { }   // no answer on this network
@@ -431,8 +451,8 @@ class PlayStation
         if (play && now > 0 && now != ConsoleInput && now != pc && !fixedPc) { pc = now; Save(); }   // the way back
         bool answered = now >= 0;
         int quiet = 0;
-        DateTime end = DateTime.Now.AddMilliseconds(Patience);
-        while (DateTime.Now < end)
+        DateTime end = DateTime.UtcNow.AddMilliseconds(Patience);
+        while (DateTime.UtcNow < end)
         {
             bool sent = false;
             for (int i = 0; i < 4 && !sent; i++)

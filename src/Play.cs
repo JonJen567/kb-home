@@ -100,14 +100,42 @@ static class Pictures
         try
         {
             var b = new BitmapImage();
-            // Asking for more than the picture has would make it larger in memory, not sharper.
-            if (width > 0) using (var f = File.OpenRead(file)) if (BitmapDecoder.Create(f, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0].PixelWidth <= width) width = 0;
-            b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; if (width > 0) b.DecodePixelWidth = width; b.UriSource = new Uri(file); b.EndInit();
+            var turn = Rotation.Rotate0; bool mirrored = false;
+            if (width > 0) using (var f = File.OpenRead(file))
+            {
+                BitmapFrame whole = BitmapDecoder.Create(f, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+                turn = Turn(whole, out mirrored);
+                // Asking for more than the picture has would make it larger in memory, not sharper.
+                if ((Lying(turn) ? whole.PixelHeight : whole.PixelWidth) <= width) width = 0;
+            }
+            b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.Rotation = turn;
+            if (width > 0) { if (Lying(turn)) b.DecodePixelHeight = width; else b.DecodePixelWidth = width; }
+            b.UriSource = new Uri(file); b.EndInit();
             b.Freeze();
-            return b;
+            if (!mirrored) return b;
+            var right = new CachedBitmap(new TransformedBitmap(b, new ScaleTransform(-1, 1)), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+            right.Freeze();
+            return right;
         }
         catch (Exception) { return null; }   // missing or damaged: the caller shows something else
     }
+
+    // A phone saves every photo the way its sensor lies, and notes in the file how it was held. The camera on its front may save it
+    // as in a mirror: that is turned over again after it was turned.
+    static Rotation Turn(BitmapFrame picture, out bool mirrored)
+    {
+        mirrored = false;
+        try
+        {
+            var about = picture.Metadata as BitmapMetadata;
+            object held = about == null ? null : about.GetQuery("/app1/ifd/{ushort=274}");
+            int way = held is ushort ? (ushort)held : 1;
+            mirrored = way == 2 || way == 4 || way == 5 || way == 7;
+            return way == 3 || way == 4 ? Rotation.Rotate180 : way == 5 || way == 6 ? Rotation.Rotate90 : way == 7 || way == 8 ? Rotation.Rotate270 : Rotation.Rotate0;
+        }
+        catch (Exception) { return Rotation.Rotate0; }   // this kind of picture has no such note
+    }
+    static bool Lying(Rotation turn) { return turn == Rotation.Rotate90 || turn == Rotation.Rotate270; }
 
     // A game's own title picture. Null when it is too dark to read on this background.
     public static BitmapSource Logo(string file)
@@ -274,7 +302,7 @@ class Shelf : Canvas
 
     FrameworkElement Upright(Item game, double w)
     {
-        BitmapSource cover = Pictures.Load(game.CoverFile, 0);
+        BitmapSource cover = Pictures.Load(game.CoverFile, (int)(w * 1.3));
         var face = new Grid();
         face.Children.Add(Layer(cover != null ? (Brush)Ui.Picture(cover) : Ui.Tile(game.Tint)));
         if (cover == null && game.Image != null)

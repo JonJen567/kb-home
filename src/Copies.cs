@@ -48,8 +48,9 @@ static class Copies
 
     public static Map Read(string file)
     {
-        if (new FileInfo(file).Length > 2000000) throw new Exception("That file is not a copy from KB.Home");
-        return Parse(File.ReadAllText(file, Encoding.UTF8));
+        string text;
+        try { text = Files.Text(file, 2000000); } catch (InvalidDataException) { throw new Exception("That file is not a copy from KB.Home"); }
+        return Parse(text);
     }
     public static Map Parse(string text)
     {

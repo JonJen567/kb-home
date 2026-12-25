@@ -16,7 +16,7 @@ static class Radios
     // What this PC has. An empty list when Windows does not let programs switch them.
     public static async Task<List<Radio>> Find()
     {
-        if (await Music.Wait(Radio.RequestAccessAsync()) != RadioAccessStatus.Allowed) return new List<Radio>();
+        if (await Music.Wait(Radio.RequestAccessAsync(), Music.Asking) != RadioAccessStatus.Allowed) return new List<Radio>();
         return (await Music.Wait(Radio.GetRadiosAsync())).Where(r => r.Kind == RadioKind.WiFi || r.Kind == RadioKind.Bluetooth).ToList();
     }
     public static async Task<bool> Set(Radio radio, bool on) { return await Music.Wait(radio.SetStateAsync(on ? RadioState.On : RadioState.Off)) == RadioAccessStatus.Allowed; }
@@ -82,6 +82,7 @@ class SwitchesWidget : Widget
     static readonly HashSet<RadioKind> away = new HashSet<RadioKind>();   // what this PC turned out not to have
 
     readonly Dictionary<RadioKind, Tile> switches = new Dictionary<RadioKind, Tile>();
+    readonly List<Tile> links = new List<Tile>();   // to Windows' own pages
     readonly System.Windows.Controls.Primitives.UniformGrid tiles = new System.Windows.Controls.Primitives.UniformGrid();   // always the same number in a row, however the screen rounds
     readonly TextBlock speaker = Ui.Text("", 16, null);
     List<Radio> radios = new List<Radio>();
@@ -106,15 +107,15 @@ class SwitchesWidget : Widget
         int down = Math.Max(1, Math.Min((int)(room / (Low + Between)), (pages.Length + 1 + across) / across));
         high = Math.Min(116, Math.Floor(room / down - Between) - 1);   // 1: the screen rounds each of them
         tiles.Width = Wide + Between; tiles.Margin = new Thickness(0, 0, -Between, -Between);
-        foreach (RadioKind one in new[] { RadioKind.WiFi, RadioKind.Bluetooth })
+        most = across * down;
+        foreach (RadioKind one in Kinds)
         {
             RadioKind kind = one;
-            if (away.Contains(kind)) continue;
             switches[kind] = Make(kind == RadioKind.WiFi ? "Wi-Fi" : "Bluetooth", kind == RadioKind.WiFi ? "\uE701" : "\uE702", " ", delegate { Switch(kind); });
         }
-        foreach (string[] page in pages) { string address = page[2]; Leaves(Make(page[0], page[1], "Open in Windows", delegate { Open(address); })); }
-        while (tiles.Children.Count > across * down) tiles.Children.RemoveAt(tiles.Children.Count - 1);
-        tiles.Columns = InRow(Wide, tiles.Children.Count);
+        foreach (string[] page in pages) { string address = page[2]; Tile t = Make(page[0], page[1], "Open in Windows", delegate { Open(address); }); Leaves(t); links.Add(t); }
+        Fill();
+        OnLeave(delegate { left = true; });
         Find();
         if (!loud) return Column(tiles);
 
@@ -133,13 +134,22 @@ class SwitchesWidget : Widget
         return Column(tiles, sound);
     }
 
+    // The switches this PC has, and then as many of Windows' own pages as there is room for.
+    int most;
+    void Fill()
+    {
+        tiles.Children.Clear();
+        foreach (Tile t in Kinds.Where(k => !away.Contains(k)).Select(k => switches[k]).Concat(links).Take(most)) tiles.Children.Add(t.Box);
+        tiles.Columns = InRow(Wide, tiles.Children.Count);
+    }
+
     Tile Make(string name, string glyph, string state, Action run)
     {
         var t = new Tile { Sign = Ui.Glyph(glyph, 20), Name = Ui.Bold(name, 16), State = Ui.Text(state, 15, null) };
         t.Sign.HorizontalAlignment = HorizontalAlignment.Left; t.Sign.Margin = new Thickness(0, 0, 0, 8);
         t.State.Opacity = 0.75;
         t.Box = Ui.Round(new PressBox { Height = high, Margin = new Thickness(0, 0, Between, Between), Padding = new Thickness(16, 0, 10, 0), Background = Ui.Fill(26), Cursor = Cursors.Hand, Child = Column(t.Sign, t.Name, t.State) }, 20);
-        tiles.Children.Add(HomeWindow.Click(t.Box, name, run));
+        HomeWindow.Click(t.Box, name, run);
         return t;
     }
 
@@ -163,9 +173,12 @@ class SwitchesWidget : Widget
 
     void Open(string address) { try { Ui.Start(address); } catch (Exception) { Home.Say("Windows could not open its settings."); } }
 
+    static readonly RadioKind[] Kinds = { RadioKind.WiFi, RadioKind.Bluetooth };
+    DateTime next = DateTime.MaxValue;   // when Windows is asked again
+
     async void Find()
     {
-        OnLeave(delegate { left = true; });
+        next = DateTime.MaxValue;
         if (Ui.Still)   // a test picture must not show what one PC has
         {
             foreach (var one in switches) Light(one.Value, one.Key == RadioKind.WiFi ? "On" : "Off", one.Key == RadioKind.WiFi);
@@ -175,18 +188,26 @@ class SwitchesWidget : Widget
         bool asked = false;
         try { radios = await Radios.Find(); asked = true; speakers = await Speakers.Find(); }
         catch (Exception) { }   // the service behind it is not running
-        if (left) return;
-        foreach (RadioKind kind in switches.Keys.Where(k => radios.All(r => r.Kind != k)).ToList())
+        if (!left) Answer(asked, radios.Select(r => r.Kind));
+    }
+
+    // Only an answer takes a switch away. The service behind it may still be starting, as when the PC was just turned on, and a radio
+    // can come back, as after flight mode or with a new driver: so while one is missing it is looked for again.
+    void Answer(bool asked, IEnumerable<RadioKind> found)
+    {
+        if (asked)
         {
-            if (asked) away.Add(kind);   // without an answer it is tried again the next time
-            tiles.Children.Remove(switches[kind].Box); switches.Remove(kind);
+            away.Clear(); away.UnionWith(Kinds.Except(found));
+            if (Kinds.Any(k => tiles.Children.Contains(switches[k].Box) == away.Contains(k))) Fill();
         }
-        tiles.Columns = InRow(Wide, tiles.Children.Count);
+        else foreach (Tile t in switches.Values) Light(t, "No answer", false);
+        next = asked && away.Count == 0 ? DateTime.MaxValue : DateTime.UtcNow.AddMinutes(asked ? 5 : 1);
         Tick();
     }
 
     public override void Tick()
     {
+        if (DateTime.UtcNow > next) Find();
         foreach (Radio r in radios) if (switches.ContainsKey(r.Kind)) Light(switches[r.Kind], r.State == RadioState.On ? "On" : "Off", r.State == RadioState.On);
         Speakers.One now = speakers.FirstOrDefault(o => o.Used);
         if (now != null && !Ui.Still && !looking && Speakers.Current() != now.Id) Again();
@@ -207,14 +228,15 @@ class SwitchesWidget : Widget
         if (!left) Tick();
     }
 
+    static string Page(RadioKind kind) { return kind == RadioKind.WiFi ? "ms-settings:network-wifi" : "ms-settings:bluetooth"; }
     async void Switch(RadioKind kind)
     {
         var all = radios.Where(r => r.Kind == kind).ToList();
-        if (all.Count == 0) return;
+        if (all.Count == 0) { Open(Page(kind)); return; }
         bool on = all[0].State != RadioState.On, done = true;
         try { foreach (Radio r in all) done &= await Radios.Set(r, on); } catch (Exception) { done = false; }
         if (left) return;
-        if (!done) Open(kind == RadioKind.WiFi ? "ms-settings:network-wifi" : "ms-settings:bluetooth");
+        if (!done) Open(Page(kind));
         Tick();
     }
 

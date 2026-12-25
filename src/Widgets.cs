@@ -396,18 +396,18 @@ class TimerWidget : Widget
         return line;
     }
 
-    static TimeSpan Left { get { return going ? end - DateTime.Now : left; } }
+    static TimeSpan Left { get { return going ? end - DateTime.UtcNow : left; } }
     public void Add(int minutes)
     {
         TimeSpan now = TimeSpan.FromMinutes(Math.Max(1, Math.Min(600, (minutes > 0 ? Math.Floor(Left.TotalMinutes / 5 + 0.01) : Math.Ceiling(Left.TotalMinutes / 5 - 0.01)) * 5 + minutes)));
-        left = now; end = DateTime.Now + now; Tick();
+        left = now; end = DateTime.UtcNow + now; Tick();
         whole = going && whole > now ? whole : now;
         if (going) Ring();
         if (going) Told();
     }
     public void Toggle()
     {
-        if (going) { left = Left; going = false; if (bell != null) bell.Stop(); } else { end = DateTime.Now + left; going = true; Ring(); }
+        if (going) { left = Left; going = false; if (bell != null) bell.Stop(); } else { end = DateTime.UtcNow + left; going = true; Ring(); }
         Tick(); Told();
     }
     static void Told() { if (Look.On("timerLights")) Share(true); }
@@ -500,7 +500,7 @@ class WeatherWidget : Widget
         if (place == "") { Ask(); return; }
         string wanted = place + (Warm ? "|F" : "|C");
         if (last != null && lastFor == wanted) Show();
-        if (!asking && (lastFor != wanted || (DateTime.Now - asked).TotalMinutes > 20)) Read(place);
+        if (!asking && (lastFor != wanted || (DateTime.UtcNow - asked).TotalMinutes > 20)) Read(place);
         else if (last == null && face.Children.Count == 0) Wait();
     }
     void Wait() { face.Children.Clear(); face.Children.Add(problem = Ui.Text("Asking for the weather", 16, Ui.Soft)); }
@@ -511,31 +511,39 @@ class WeatherWidget : Widget
         using (var web = new WebClient { Encoding = Encoding.UTF8 }) return (Map)json.DeserializeObject(await Web.Within(web, web.DownloadStringTaskAsync(url)));
     }
 
+    // The place is kept with the look, which may come from someone else: it cannot add anything to the question.
+    public static string Address(string place, bool warm)
+    {
+        string[] p = place.Split('|');
+        return "https://api.open-meteo.com/v1/forecast?latitude=" + Uri.EscapeDataString(p[1]) + "&longitude=" + Uri.EscapeDataString(p[2]) + "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6" + (warm ? "&temperature_unit=fahrenheit" : "");
+    }
+    public static Func<string, Task<Map>> From = Get;   // the tests answer here themselves
+
     static bool Warm { get { string unit = Look.Text("degrees"); return unit == "Fahrenheit" || unit != "Celsius" && !RegionInfo.CurrentRegion.IsMetric; } }
 
     async void Read(string place)
     {
-        asking = true; asked = DateTime.Now;
+        asking = true; asked = DateTime.UtcNow;
         bool warm = Warm;
         try
         {
-            string[] p = place.Split('|');
-            Map got = await Get("https://api.open-meteo.com/v1/forecast?latitude=" + p[1] + "&longitude=" + p[2] + "&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6" + (warm ? "&temperature_unit=fahrenheit" : ""));
-            last = got; lastFor = place + (warm ? "|F" : "|C");
-            Show();
+            Map got = await From(Address(place, warm));
+            if (place == Look.Private("weather")) { last = got; lastFor = place + (warm ? "|F" : "|C"); Show(); }
         }
-        catch (Exception) { if (last == null && !Asked) { Wait(); problem.Text = "No weather now. Trying again later."; } asked = DateTime.Now.AddMinutes(-17); }   // three minutes
+        catch (Exception) { if (last == null && !Asked) { Wait(); problem.Text = "No weather now. Trying again later."; } asked = DateTime.UtcNow.AddMinutes(-17); }   // three minutes
         asking = false;
+        if (place != Look.Private("weather")) Tick();   // another place was chosen meanwhile, and that was the answer for the old one
     }
 
     static string Degrees(object v) { return Math.Round(Convert.ToDouble(v, CultureInfo.InvariantCulture)) + "°"; }
 
+    string askedOver;   // the place there was when the field came
     // Someone is typing a place: an answer that arrives now must not take the field away.
     bool Asked { get { return face.Children.Count > 0 && face.Children[0] is StackPanel && "ask".Equals(((StackPanel)face.Children[0]).Tag); } }
 
     void Show()
     {
-        if (Asked) return;
+        if (Asked && askedOver == Look.Private("weather")) return;   // when a place was chosen in another weather widget, the field has done its work
         try
         {
             var now = (Map)last["current"]; var days = (Map)last["daily"];
@@ -575,10 +583,11 @@ class WeatherWidget : Widget
     void Ask()
     {
         if (Asked) return;
+        askedOver = Look.Private("weather");
         face.Children.Clear();
         TextBox box = Fields.Text("Your town or city");
         TextBlock note = Ui.Text("Press Enter to find it. The name is sent to open-meteo.com.", 14, Ui.Soft);
-        note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(4, 8, 0, 0);
+        note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(0, 8, 0, 0);
         box.KeyDown += async delegate(object s, KeyEventArgs e)
         {
             if (e.Key != Key.Enter && e.Key != Key.Escape) return;   // a key that is handled here never becomes a letter
@@ -992,18 +1001,18 @@ class NetworkWidget : Widget
     {
         try
         {
-            if (cards == null || (DateTime.Now - listed).TotalMinutes > 1)
+            if (cards == null || (DateTime.UtcNow - listed).TotalMinutes > 1)
             {
                 // Only real ones: a VPN or a virtual switch would count everything twice.
-                cards = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && (n.NetworkInterfaceType == NetworkInterfaceType.Ethernet || n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) && n.GetIPProperties().GatewayAddresses.Count > 0).ToList();
-                listed = DateTime.Now; at = DateTime.MinValue;
+                cards = NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up && (n.NetworkInterfaceType == NetworkInterfaceType.Ethernet || n.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 || n.NetworkInterfaceType == NetworkInterfaceType.Wwanpp || n.NetworkInterfaceType == NetworkInterfaceType.Wwanpp2) && n.GetIPProperties().GatewayAddresses.Count > 0).ToList();
+                listed = DateTime.UtcNow; at = DateTime.MinValue;
             }
             long d = 0, u = 0;
             foreach (NetworkInterface n in cards) { IPv4InterfaceStatistics s = n.GetIPv4Statistics(); d += s.BytesReceived; u += s.BytesSent; }
-            double seconds = (DateTime.Now - at).TotalSeconds;
+            double seconds = (DateTime.UtcNow - at).TotalSeconds;
             if (at != DateTime.MinValue && d >= lastDown && u >= lastUp && seconds > 0.2) { down.Text = Speed((d - lastDown) / seconds); up.Text = Speed((u - lastUp) / seconds); }
             else if (down.Text == "") down.Text = up.Text = "0 Mb/s";
-            lastDown = d; lastUp = u; at = DateTime.Now;
+            lastDown = d; lastUp = u; at = DateTime.UtcNow;
             if (cards.Count == 0) down.Text = up.Text = "Offline";
         }
         catch (NetworkInformationException) { cards = null; }   // the network is changing
@@ -1082,7 +1091,7 @@ class PhotosWidget : Widget
 {
     readonly Border face = new Border();
     static readonly Random dice = new Random();
-    string[] files;
+    string[] files; string filesOf;   // the photos in the folder, and which folder that is
     protected override double Padding { get { return 0; } }
     public override int Every { get { return 60; } }
     int turn;
@@ -1103,14 +1112,37 @@ class PhotosWidget : Widget
     void Choose()
     {
         string chosen = Files.AskFolder(Home, "The folder with your photos", Look.Private("photos"));
-        if (chosen != null) { Look.SetPrivate("photos", chosen); files = null; turn = 0; Tick(); }
+        if (chosen != null) { Look.SetPrivate("photos", chosen); Tick(); }
+    }
+
+    // Null when it cannot be reached.
+    static string[] In(string folder)
+    {
+        try { return Directory.GetFiles(folder).Where(f => new[] { ".jpg", ".jpeg", ".png", ".bmp" }.Contains(Path.GetExtension(f).ToLowerInvariant())).Take(5000).ToArray(); }
+        catch (Exception) { return null; }   // on a drive that is away
+    }
+
+    // Any of them. One that is damaged is passed over.
+    static BitmapSource Any(string[] all, int width)
+    {
+        List<string> left = all.ToList();
+        for (int tries = 0; tries < 20 && left.Count > 0; tries++)
+        {
+            int one; lock (dice) one = dice.Next(left.Count);
+            BitmapSource picture = Pictures.Load(left[one], width);
+            if (picture != null) return picture;
+            left.RemoveAt(one);
+        }
+        return null;
     }
 
     // A new one every five minutes.
-    public override void Tick()
+    bool looking;
+    public override async void Tick()
     {
-        if (turn++ % 5 != 0 && files != null) return;
         string folder = Look.Private("photos");
+        if (folder != filesOf) files = null;   // another one was chosen, here or in another widget with photos
+        if (turn++ % 5 != 0 && files != null) return;
         if (folder == "")
         {
             TextBlock text = Ui.Text("Choose a folder with photos", 17, Ui.Soft);
@@ -1118,11 +1150,18 @@ class PhotosWidget : Widget
             face.Child = Column(Ui.Glyph("", 40), At(text, 0, 14, 0, 0));
             return;
         }
-        try { if (files == null) files = Directory.GetFiles(folder).Where(f => new[] { ".jpg", ".jpeg", ".png", ".bmp" }.Contains(Path.GetExtension(f).ToLowerInvariant())).Take(5000).ToArray(); }
-        catch (Exception) { files = new string[0]; }   // on a drive that is away
-        BitmapSource picture = files.Length == 0 ? null : Pictures.Load(files[dice.Next(files.Length)], (int)(Wide * 1.5));
-        face.Child = picture == null ? Ui.Text("No photos in that folder", 17, Ui.Soft) : null;
-        if (picture == null) { ((TextBlock)face.Child).HorizontalAlignment = HorizontalAlignment.Center; ((TextBlock)face.Child).VerticalAlignment = VerticalAlignment.Center; }
+        if (looking) return;
+        looking = true;
+        // Beside the window: a drive on the network that is off takes half a minute to say so, and a large photo a moment.
+        string[] all = files; BitmapSource picture = null; int width = (int)(Wide * 1.5);
+        Action read = delegate { all = all ?? In(folder); if (all != null) picture = Any(all, width); };
+        if (Ui.Still) read(); else await Task.Run(read);
+        looking = false;
+        if (folder != Look.Private("photos")) { Tick(); return; }   // another one was chosen meanwhile
+        files = picture == null ? null : all; filesOf = folder;   // without one it is looked for again in a minute: the drive may come back, or photos may be put there
+        TextBlock says = picture != null ? null : Ui.Text(all == null ? "The folder with your photos cannot be reached" : all.Length == 0 ? "No photos in that folder" : "The photos in that folder cannot be read", 17, Ui.Soft);
+        if (says != null) { says.HorizontalAlignment = HorizontalAlignment.Center; says.VerticalAlignment = VerticalAlignment.Center; says.TextAlignment = TextAlignment.Center; says.TextWrapping = TextWrapping.Wrap; says.Margin = new Thickness(16, 0, 16, 0); }
+        face.Child = says;
         face.Background = picture == null ? (Brush)Ui.Fill(1) : Ui.Picture(picture);
     }
 }

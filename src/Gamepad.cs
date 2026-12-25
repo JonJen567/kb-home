@@ -51,7 +51,7 @@ class Gamepad
     }
 
     // Asks for the battery level. Listens until the next message from the controller, a fraction of a second.
-    public void ReadBattery() { sampling = true; heardBattery = false; sampleEnd = DateTime.Now.AddSeconds(1); }
+    public void ReadBattery() { sampling = true; heardBattery = false; sampleEnd = DateTime.UtcNow.AddSeconds(1); }
 
     // The battery byte of one report, or -1. The short Bluetooth report has none.
     public static int BatteryByte(byte[] b, int at, int length, bool older)
@@ -102,7 +102,7 @@ class Gamepad
         OnBattery(BatteryByte(data, 32, length, kind == 2), kind == 2);
         if (sampling && length < 34 && data[32] == 1)   // Bluetooth, short report: ask for the full one, once per connection
             if (asked.Add(device)) System.Threading.Tasks.Task.Run(() => AskForFullReports(device, kind == 2));
-        if (now >= 0) { held = now; heard = DateTime.Now; }
+        if (now >= 0) { held = now; heard = DateTime.UtcNow; }
         return IntPtr.Zero;
     }
 
@@ -172,8 +172,8 @@ class Gamepad
     {
         if (noXInput) return;
         // Asking for a controller that is not there is slow, so that happens only now and then.
-        bool look = (DateTime.Now - lookedForXbox).TotalSeconds > 4;
-        if (look) lookedForXbox = DateTime.Now;
+        bool look = (DateTime.UtcNow - lookedForXbox).TotalSeconds > 4;
+        if (look) lookedForXbox = DateTime.UtcNow;
         try
         {
             int now = -1;
@@ -184,7 +184,7 @@ class Gamepad
                 there[i] = XInputGetState(i, out s) == 0;
                 if (there[i]) now = Math.Max(now, 0) | FromXbox(s.buttons, s.lx, s.ly);
             }
-            if (now > 0 || now == 0 && (DateTime.Now - heard).TotalSeconds > 0.1) { held = now; heard = DateTime.Now; }   // a PlayStation controller in use goes first
+            if (now > 0 || now == 0 && (DateTime.UtcNow - heard).TotalSeconds > 0.1) { held = now; heard = DateTime.UtcNow; }   // a PlayStation controller in use goes first
         }
         catch (DllNotFoundException) { noXInput = true; }
     }
@@ -209,24 +209,24 @@ class Gamepad
     }
 
     // No controller has said anything for a while.
-    public bool Quiet { get { return (DateTime.Now - heard).TotalSeconds > 2; } }
+    public bool Quiet { get { return (DateTime.UtcNow - heard).TotalSeconds > 2; } }
 
     public PadInput Poll(bool active)
     {
         var result = new PadInput();
-        if (sampling && DateTime.Now > sampleEnd) { sampling = false; if (!heardBattery) ReadXboxBattery(); if (!heardBattery) Battery = -1; }
+        if (sampling && DateTime.UtcNow > sampleEnd) { sampling = false; if (!heardBattery) ReadXboxBattery(); if (!heardBattery) Battery = -1; }
         Listen(active || sampling);
         // While inactive, treat every button as held, so one still down from a game does nothing on return.
         if (!active) { lastHeld = -1; heard = DateTime.MinValue; return result; }
         ReadXbox();
-        if ((DateTime.Now - heard).TotalSeconds > 0.5) { lastHeld = -1; lastX = lastY = 0; return result; }   // unplugged or asleep
+        if ((DateTime.UtcNow - heard).TotalSeconds > 0.5) { lastHeld = -1; lastX = lastY = 0; return result; }   // unplugged or asleep
         int x = (held & Right) != 0 ? 1 : (held & Left) != 0 ? -1 : 0;
         int y = x != 0 ? 0 : (held & Down) != 0 ? 1 : (held & Up) != 0 ? -1 : 0;
         bool changed = x != lastX || y != lastY;
-        if ((x != 0 || y != 0) && (changed || DateTime.Now >= repeatAt))
+        if ((x != 0 || y != 0) && (changed || DateTime.UtcNow >= repeatAt))
         {
             result.X = x; result.Y = y; result.Held = !changed;
-            repeatAt = DateTime.Now.AddMilliseconds(changed ? 400 : 140);
+            repeatAt = DateTime.UtcNow.AddMilliseconds(changed ? 400 : 140);
         }
         int pressed = held & ~lastHeld;
         result.Confirm = (pressed & Cross) != 0;

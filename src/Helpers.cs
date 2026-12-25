@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -68,6 +69,38 @@ static class Files
     }
     class Owner : System.Windows.Forms.IWin32Window { public IntPtr Handle { get; set; } }
 
+    // The text of a file that may come from someone else, or an error when it is far larger than such a file ever is: reading that
+    // would take all the memory there is.
+    public static string Text(string file, int most = 8000000)
+    {
+        using (var open = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            if (open.Length > most) throw new InvalidDataException(Path.GetFileName(file) + " is too large");
+            using (var text = new StreamReader(open, Encoding.UTF8)) return text.ReadToEnd();
+        }
+    }
+
+    // The text of one of KB.Home's own small files, or null when another program holds it, such as one that makes copies. That
+    // takes a moment as a rule, so it is tried a few times. Whoever gets null must not write over the file.
+    public static string Own(string file, int again = 5)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            try { return File.ReadAllText(file); }
+            catch (IOException) { } catch (UnauthorizedAccessException) { }
+            if (tries == again) return null;
+            System.Threading.Thread.Sleep(100);
+        }
+    }
+
+    // A file named by a description that came with something else, such as a game: only one inside the folder it came in, or null.
+    // For a path on another PC, Windows would go there and try to sign in with this person's account.
+    public static string Inside(string folder, string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || name.Contains(":") || name[0] == '\\' || name[0] == '/' || name.Split('\\', '/').Contains("..")) return null;
+        return Path.Combine(folder, name);
+    }
+
     // Written beside the old one first, so that a power cut never leaves half a file. The old one can be kept under another name.
     public static void Write(string file, string text, string old = null)
     {
@@ -93,9 +126,10 @@ static class Files
 static class Web
 {
     // The answer, or an error when none has come after so many seconds. By itself a WebClient waits for ever.
-    public static async Task<T> Within<T>(WebClient web, Task<T> answer, double seconds = 20)
+    public static double Patience = 20;   // seconds. The tests have less
+    public static async Task<T> Within<T>(WebClient web, Task<T> answer, double seconds = 0)
     {
-        if (await Task.WhenAny(answer, Task.Delay(TimeSpan.FromSeconds(seconds))) != answer)
+        if (await Task.WhenAny(answer, Task.Delay(TimeSpan.FromSeconds(seconds > 0 ? seconds : Patience))) != answer)
         {
             Task seen = answer.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);   // looked at, so that it is not reported later
             web.CancelAsync();

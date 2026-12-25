@@ -27,7 +27,7 @@ static class BarFolder
         try { return new DriveInfo(folder.Substring(0, 1)).DriveType == DriveType.Network; } catch (ArgumentException) { return true; }
     }
 
-    static readonly string[] Unfinished = { ".crdownload", ".part", ".partial", ".download", ".tmp" };
+    public static readonly string[] Unfinished = { ".crdownload", ".part", ".partial", ".download", ".tmp" };
 
     // What came or changed last comes first.
     public static List<Found> Newest(string folder, int most)
@@ -35,17 +35,6 @@ static class BarFolder
         return new DirectoryInfo(folder).EnumerateFileSystemInfos()
             .Where(f => (f.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0 && !Unfinished.Contains(f.Extension.ToLowerInvariant()))
             .OrderByDescending(f => f.CreationTimeUtc > f.LastWriteTimeUtc ? f.CreationTimeUtc : f.LastWriteTimeUtc).Take(most)
-            .Select(f => new Found { Path = f.FullName, Name = f.Name, Glyph = f is DirectoryInfo ? "\uE8B7" : Sign(f.Extension) }).ToList();
-    }
-
-    static readonly Dictionary<string, string> signs = new Dictionary<string, string>
-    {
-        { "\uE8B9", ".png .jpg .jpeg .gif .bmp .webp .heic .tif .tiff .svg .ico" }, { "\uE8D6", ".mp3 .wav .flac .m4a .ogg .opus .aac .wma" }, { "\uE714", ".mp4 .mkv .mov .avi .webm .wmv .m4v" },
-        { "\uE74C", ".exe .msi .msix .appx .bat .cmd .lnk" }, { "\uE7B8", ".zip .rar .7z .gz .tar .iso" }
-    };
-    static string Sign(string ending)
-    {
-        string e = ending.ToLowerInvariant();
-        return signs.Where(s => e != "" && s.Value.Split(' ').Contains(e)).Select(s => s.Key).FirstOrDefault() ?? "\uE8A5";
+            .Select(f => new Found { Path = f.FullName, Name = f.Name, Glyph = f is DirectoryInfo ? FileKind.Folder : FileKind.Sign(f.Name) }).ToList();
     }
 }

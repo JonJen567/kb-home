@@ -197,7 +197,7 @@ class BarWindow : Window
         Content = room;
         choices.Child = Sheet(options);
         note.Child = Sheet(noteText);
-        choices.Closed += delegate { shut = DateTime.Now; };
+        choices.Closed += delegate { shut = DateTime.UtcNow; };
         IsVisibleChanged += delegate { if (!IsVisible) choices.IsOpen = note.IsOpen = false; };
         SizeChanged += delegate { Place(); };
         timer.Tick += delegate { Errors.Catch(Tick); };
@@ -451,13 +451,13 @@ class BarWindow : Window
     }
 
     // Together with the app menu, not a moment after it.
-    public void Raise() { if (!Enabled || Ui.Still || DateTime.Now < peekUntil) return; lastWanted = DateTime.Now; Tick(); }
+    public void Raise() { if (!Enabled || Ui.Still || DateTime.UtcNow < peekUntil) return; lastWanted = DateTime.UtcNow; Tick(); }
 
     void Tick()
     {
         if (handle == IntPtr.Zero) return;
         Follow();
-        bool busy = choices.IsOpen || DateTime.Now < peekUntil || !Always && (IsVisible || others.Any(o => o.IsVisible) || (DateTime.Now - lastWanted).TotalSeconds < 1);
+        bool busy = choices.IsOpen || DateTime.UtcNow < peekUntil || !Always && (IsVisible || others.Any(o => o.IsVisible) || (DateTime.UtcNow - lastWanted).TotalSeconds < 1);
         TimeSpan pace = !Enabled ? Slow : busy ? Quick : When != "At the edge" ? Slow : !filled ? Watchful : others.Count > 0 ? Calm : Slow;
         if (timer.Interval != pace) timer.Interval = pace;
     }
@@ -470,7 +470,7 @@ class BarWindow : Window
     {
         IntPtr front = Native.GetForegroundWindow();
         if (!Enabled) { filler.Now(front); return; }   // it remembers what it has seen, see HadFrame
-        DateTime now = DateTime.Now;
+        DateTime now = DateTime.UtcNow;
         System.Drawing.Point mouse = System.Windows.Forms.Cursor.Position;
 
         if (now < peekUntil)
@@ -583,7 +583,7 @@ class BarWindow : Window
     {
         Hide(); foreach (SecondBar one in others) one.Hide();
         lastWanted = DateTime.MinValue;
-        peekUntil = DateTime.Now.AddSeconds(4);
+        peekUntil = DateTime.UtcNow.AddSeconds(4);
         timer.Interval = Quick;
         WindowsTaskbar.Hide(false, true);
     }
@@ -843,7 +843,7 @@ class BarWindow : Window
             var title = new StringBuilder(200);
             GetWindowText(h, title, 200);
             if (id == own || title.Length == 0 || ClassOf(h) == "Progman") return true;
-            var one = new Open_ { H = h, Title = title.ToString(), Source = IconSource(h, id) + OwnIcon(h, title.ToString()), Order = open.Count };
+            var one = new Open_ { H = h, Title = title.ToString(), Source = IconSource(h) + OwnIcon(h, title.ToString()), Order = open.Count };
             if (named)
             {
                 // Which program a window belongs to does not change, so it is asked once.
@@ -1016,7 +1016,7 @@ class BarWindow : Window
     void Show(FrameworkElement at)
     {
         choices.PlacementTarget = at;
-        lastOver = DateTime.Now;
+        lastOver = DateTime.UtcNow;
         choices.IsOpen = true;
         timer.Interval = Quick;
     }
@@ -1070,13 +1070,13 @@ class BarWindow : Window
     // What is newest in a folder that is kept here. Read in the background, as the disk may be asleep or on another PC.
     async void ShowFolder(Border tile, Kept pin)
     {
-        if (choices.PlacementTarget == tile && (DateTime.Now - shut).TotalMilliseconds < 400) return;   // this press has just closed it
+        if (choices.PlacementTarget == tile && (DateTime.UtcNow - shut).TotalMilliseconds < 400) return;   // this press has just closed it
         choices.IsOpen = false;
         ((ToolTip)tile.ToolTip).IsOpen = false;
         Action<string, bool> open = delegate(string path, bool folder)
         {
             choices.IsOpen = false;
-            try { if (folder) Ui.OpenFolder(path); else Ui.Start(path); Sounds.Play("open"); } catch (Exception e) { Note("Could not open " + Path.GetFileName(path.TrimEnd('\\')) + ": " + e.Message); return; }
+            try { if (folder) Ui.OpenFolder(path); else Ui.Start(path); Sounds.Play("open"); } catch (Exception e) { Note("Could not open " + FileKind.Shown(Path.GetFileName(path.TrimEnd('\\'))) + ": " + e.Message); return; }
             if (!Always) PutAway();
         };
         options.Children.Clear();
@@ -1092,9 +1092,8 @@ class BarWindow : Window
         if (at < 0) return;   // something else is shown there by now
         options.Children.RemoveAt(at);
         if (fault != null || all.Count == 0) { options.Children.Insert(at, Words(fault ?? "Nothing here", 0.65)); return; }
-        foreach (BarFolder.Found one in all) { string path = one.Path; options.Children.Insert(at++, Choice(one.Glyph, Short(one.Name), delegate { open(path, false); })); }
+        foreach (BarFolder.Found one in all) { string path = one.Path; options.Children.Insert(at++, Choice(one.Glyph, FileKind.Shown(one.Name, 40), delegate { open(path, false); })); }
     }
-    static string Short(string name) { return name.Length > 40 ? name.Substring(0, 40) + "\u2026" : name; }
 
     public void KeepFolder(string folder)
     {
@@ -1158,7 +1157,7 @@ class BarWindow : Window
     {
         options.Children.Clear();
         options.Children.Add(Words(name + " runs as administrator or is protected. Close it in its own window or in Task Manager.", 1));
-        lastOver = DateTime.Now;
+        lastOver = DateTime.UtcNow;
         choices.IsOpen = true;
     }
 
@@ -1207,9 +1206,9 @@ class BarWindow : Window
     void PutAway() { lastWanted = DateTime.MinValue; Hide(); foreach (SecondBar one in others) one.Away(); }
 
     // Store apps are found by their app id, all others by their program file.
-    static string IconSource(IntPtr h, int id)
+    static string IconSource(IntPtr h)
     {
-        id = ProcessOf(h);
+        int id = ProcessOf(h);
         string store = StoreId(id);
         return store != "" ? "shell:AppsFolder\\" + store : ProgramOf(id);
     }
@@ -1235,9 +1234,7 @@ class BarWindow : Window
     static string OwnIcon(IntPtr h, string title)
     {
         if (ClassOf(h) != "Chrome_WidgetWin_1" || title.EndsWith("Edge") || title.EndsWith("Chrome")) return "";
-        int id;
-        GetWindowThreadProcessId(h, out id);
-        string program = Path.GetFileName(IconSource(h, id)).ToLowerInvariant();
+        string program = Path.GetFileName(IconSource(h)).ToLowerInvariant();
         IntPtr icon;
         if (program != "msedge.exe" && program != "chrome.exe" || SendMessageTimeout(h, 0x7F, (IntPtr)1, IntPtr.Zero, 2, 100, out icon) == IntPtr.Zero || icon == IntPtr.Zero) return "";
         return "|" + icon;

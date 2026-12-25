@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Media;
@@ -146,15 +147,26 @@ class Music
     public event Action Changed = delegate { };
     string artFor;
 
+    public const double Asking = 600;   // seconds, where Windows may ask the person first
+
     // The compiler that ships with Windows cannot await these Windows calls directly.
-    public static Task<T> Wait<T>(IAsyncOperation<T> operation)
+    // Windows sometimes never answers, as when the service behind it was restarted. Whoever waits gets an error then, and can ask again.
+    public static Task<T> Wait<T>(IAsyncOperation<T> operation, double seconds = 20)
     {
         var done = new TaskCompletionSource<T>();
+        var limit = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
+        limit.Token.Register(delegate { done.TrySetException(new TimeoutException("Windows did not answer")); });
         operation.Completed = delegate(IAsyncOperation<T> op, AsyncStatus status)
         {
-            if (status == AsyncStatus.Completed) done.TrySetResult(op.GetResults());
-            else if (status == AsyncStatus.Error) done.TrySetException(op.ErrorCode);
-            else done.TrySetCanceled();
+            // An error in here would be lost inside Windows, and whoever waits would wait for ever.
+            try
+            {
+                if (status == AsyncStatus.Completed) done.TrySetResult(op.GetResults());
+                else if (status == AsyncStatus.Error) done.TrySetException(op.ErrorCode);
+                else done.TrySetCanceled();
+            }
+            catch (Exception e) { done.TrySetException(e); }
+            limit.Dispose();
         };
         return done.Task;
     }
@@ -170,9 +182,13 @@ class Music
         Changed();
     }
 
-    public async Task Refresh()
+    public async Task Refresh() { try { await Read(); } catch (Exception) { manager = null; throw; } }   // asked for anew the next time
+
+    async Task Reach() { if (manager == null) manager = await Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync()); }
+
+    async Task Read()
     {
-        if (manager == null) manager = await Wait(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+        await Reach();
         var session = manager.GetCurrentSession();
         if (session == null) { Title = Artist = ""; Art = null; artFor = null; Playing = false; Tell(); return; }
         var info = await Wait(session.TryGetMediaPropertiesAsync());
@@ -205,7 +221,8 @@ class Music
 
     public async Task Send(int what)   // -1 previous, 0 play or pause, 1 next
     {
-        var session = manager == null ? null : manager.GetCurrentSession();
+        await Reach();   // let go of after an error
+        var session = manager.GetCurrentSession();
         if (session == null) return;
         if (what < 0) await Wait(session.TrySkipPreviousAsync());
         else if (what > 0) await Wait(session.TrySkipNextAsync());

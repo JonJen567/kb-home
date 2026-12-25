@@ -66,7 +66,7 @@ class Notices
     {
         UserNotificationListener listener = UserNotificationListener.Current;
         UserNotificationListenerAccessStatus access = listener.GetAccessStatus();
-        if (access == UserNotificationListenerAccessStatus.Unspecified) access = await Music.Wait(listener.RequestAccessAsync());
+        if (access == UserNotificationListenerAccessStatus.Unspecified) access = await Music.Wait(listener.RequestAccessAsync(), Music.Asking);
         Blocked = access != UserNotificationListenerAccessStatus.Allowed;
         if (Blocked) return new List<Notice>();
         var all = await Music.Wait(listener.GetNotificationsAsync(NotificationKinds.Toast));

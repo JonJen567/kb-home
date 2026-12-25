@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -353,7 +354,7 @@ class HomeWindow : DesktopWindow
         tabs.Margin = new Thickness(right ? 0 : Strip.Inset, 56 + high, right ? Strip.Inset : 0, 0);
         musicPanel.Margin = new Thickness(right ? 0 : Strip.Inset - 3, 0, right ? Strip.Inset - 3 : 0, foot > 0 ? foot + 42 : 78);
         barArea.Margin = new Thickness(0, 0, 0, foot > 0 ? foot + 26 : 62);
-        said.Margin = new Thickness(0, 62 + high, 0, 0);
+        FitMessage();
         hello.HorizontalAlignment = appName.HorizontalAlignment = strip.HorizontalAlignment = edge;
         stage.VerticalAlignment = middle && view == View.Home ? VerticalAlignment.Center : VerticalAlignment.Bottom;
         stage.Margin = new Thickness(0, middle && view == View.Home ? 60 : 0, 0, middle && view == View.Home ? 0 : Look.On("buttons") || Look.On("music") || view != View.Home ? 200 + low : Math.Max(110, foot + 60));
@@ -441,7 +442,9 @@ class HomeWindow : DesktopWindow
 
     // While a game fills the screen nobody looks at what is here, so the game gets the memory: once, when it has been there for
     // twenty seconds. Measured on 2026-12-15: 135 MB in use became 7, and the first page afterwards took 27 ms instead of 15.
+    // From the first few seconds on, what only this screen shows is not asked for either.
     int covered;
+    bool Resting { get { return covered > 0 && !menu.IsVisible; } }
     void GiveBack()
     {
         if (!Covered()) covered = 0;
@@ -684,7 +687,7 @@ class HomeWindow : DesktopWindow
 
     void ShowHints()
     {
-        bool shown = (DateTime.Now - padUsed).TotalMinutes < 10;
+        bool shown = (DateTime.UtcNow - padUsed).TotalMinutes < 10;
         string[][] list = shown ? HintsFor(view == View.Games, OnBoard, zone == Zone.Bar, zone == Zone.Cards) : new string[0][];
         string key = string.Join("|", list.Select(h => h[1]));
         if (key == hintsShown) return;
@@ -835,11 +838,21 @@ class HomeWindow : DesktopWindow
     // The short message at the top that Say shows.
     void BuildMessage(Grid root)
     {
-        message.FontSize = 18;
+        message.FontSize = 18; message.TextWrapping = TextWrapping.Wrap; message.TextAlignment = TextAlignment.Center;
         said.Child = message; said.Padding = new Thickness(22, 11, 22, 12); said.BorderThickness = new Thickness(1); said.BorderBrush = Ui.Edge; said.Background = Ui.Panel; said.Visibility = Visibility.Collapsed; said.IsHitTestVisible = false;
         said.HorizontalAlignment = HorizontalAlignment.Center; said.VerticalAlignment = VerticalAlignment.Top;
         System.Windows.Documents.TextElement.SetForeground(said, Ui.Fore);
         root.Children.Add(Ui.Round(said, 23));
+        tabs.SizeChanged += delegate { FitMessage(); }; time.SizeChanged += delegate { FitMessage(); }; listRow.SizeChanged += delegate { FitMessage(); };
+    }
+    // Between the pages and the time, over as many lines as that takes: in the middle of the screen, or of what the lists of games leave.
+    void FitMessage()
+    {
+        double pages = Strip.Inset + 24 + tabs.ActualWidth, other = Strip.Inset + 24 + time.ActualWidth, top = tabs.Margin.Top + 6;
+        if (listRow.Visibility == Visibility.Visible) pages += 14 + listRow.ActualWidth; else pages = other = Math.Max(pages, other);
+        if (fullWidth - pages - other < 300) { pages = other = Strip.Inset; top += 62; }   // no room beside them, so below
+        bool right = tabs.HorizontalAlignment == HorizontalAlignment.Right;
+        said.Margin = new Thickness(right ? other : pages, top, right ? pages : other, 0);
     }
 
     // The menu for a right-click on the home screen.
@@ -917,10 +930,32 @@ class HomeWindow : DesktopWindow
     {
         try
         {
-            apps.Fill(FromFile(Path.Combine(dir, "apps.txt"), Problems));
-            if (apps.Items.Count == 0 && Look.On("row")) Say("No apps yet. Add some in the menu, under Apps.");
+            string row = Path.Combine(dir, "apps.txt");
+            apps.Fill(FromFile(row, Problems));
+            if (apps.Items.Count == 0 && Look.On("row") && File.Exists(row)) Say("No apps yet. Add some in the menu, under Apps.");
+            if (AppEntry.StartMenuOld && Lost > 0) Newer();
         }
         catch (Exception e) { Say("Could not read apps.txt: " + e.Message); }
+    }
+
+    // An app in one of the lists may be new since the Start menu was read. That takes most of a second, so it is done beside the window.
+    int Lost { get { return AppEntry.Lost(Path.Combine(dir, "apps.txt")) + AppEntry.Lost(Path.Combine(dir, "games.txt")); } }
+    bool newer;
+    async void Newer()
+    {
+        if (newer) return;
+        newer = true;
+        try { int before = Lost; await Task.Run(new Action(AppEntry.ReadStartMenu)); if (Lost < before) ReloadAll(); } catch (Exception) { }   // what cannot be read now stays as it was
+        newer = false;
+    }
+
+    // The row and the list of games on a PC where KB.Home is new. Without an answer from the Start menu there is nothing to choose
+    // from: they are then made when it does answer, as an empty list would stay empty.
+    public void FirstLists()
+    {
+        if (File.Exists(Path.Combine(dir, "apps.txt")) && File.Exists(Path.Combine(dir, "games.txt"))) return;
+        FirstRun.Write(dir);
+        ReloadAll();
     }
 
     void LoadGames()
@@ -951,8 +986,10 @@ class HomeWindow : DesktopWindow
     // ---- Lists, favourites and hidden games ----
 
     string MarksFile { get { return Path.Combine(dir, "game-marks.txt"); } }
+    bool unread;   // the file is there but could not be read. Nothing is written over it then
     void ReadMarks()
     {
+        unread = false;
         favourites.Clear(); hidden.Clear();
         try
         {
@@ -964,11 +1001,11 @@ class HomeWindow : DesktopWindow
                 if (parts[0] == "favourite") favourites.Add(parts[1]); else if (parts[0] == "hidden") hidden.Add(parts[1]);
             }
         }
-        catch (Exception e) { Say("Could not read the favourite games: " + e.Message); }
+        catch (Exception e) { unread = true; Say("Could not read the favourite games: " + e.Message); }
     }
     void WriteMarks()
     {
-        try { File.WriteAllLines(MarksFile, favourites.Select(f => "favourite\t" + f).Concat(hidden.Select(h => "hidden\t" + h))); }
+        try { Files.Write(MarksFile, string.Concat(favourites.Select(f => "favourite\t" + f + "\r\n").Concat(hidden.Select(h => "hidden\t" + h + "\r\n")))); }
         catch (Exception e) { Say("Could not save the favourite games: " + e.Message); }
     }
 
@@ -1021,10 +1058,13 @@ class HomeWindow : DesktopWindow
     {
         Item g = games.Current;
         if (g == null) return;
+        bool blind = unread;   // then the game may have the mark already without showing it, and what was wanted is to give it one
+        if (unread) ReadMarks();   // another program may have held it for a moment
+        if (unread) return;
         string key = Played.Plain(g.Label);
         HashSet<string> marks = favourite ? favourites : hidden;
-        bool now = !marks.Remove(key);
-        if (now) marks.Add(key);
+        bool now = blind || !marks.Contains(key);
+        if (now) marks.Add(key); else marks.Remove(key);
         WriteMarks();
         Sounds.Play("open");
         if (favourite) Say(now ? g.Label + " is a favourite." : g.Label + " is no longer a favourite.");
@@ -1082,6 +1122,7 @@ class HomeWindow : DesktopWindow
         whole.Visibility = when(home && Look.Text("middle") == Anywhere);
         board.Visibility = when(view == View.Widgets);
         title.Visibility = play.Visibility = games.Visibility = listRow.Visibility = when(view == View.Games);
+        FitMessage();
         // The dark edges are there for the text. A page with nothing on it shows the wallpaper as it is.
         bool empty = !Look.On("row") && Look.Text("middle") == "Nothing" && !Look.On("greeting") && !Look.On("tabs") && Look.Text("clock") == "Hidden" && !Look.On("buttons") && !Look.On("music");
         Ui.To(shade, OpacityProperty, view == View.Games ? 1 : home && empty ? 0 : 0.5, IsLoaded);
@@ -1247,6 +1288,7 @@ class HomeWindow : DesktopWindow
     public void Say(string text) { Say(text, 5); }
     void Say(string text, int seconds)
     {
+        FitMessage();
         message.Text = text; said.Visibility = text == "" ? Visibility.Collapsed : Visibility.Visible;
         foreach (SideWindow s in Sides) s.Message.Text = text;
         clearMessage.Stop(); clearMessage.Interval = TimeSpan.FromSeconds(seconds); clearMessage.Start();
@@ -1263,13 +1305,13 @@ class HomeWindow : DesktopWindow
     bool Launch(Item item)
     {
         // Ignores double-clicks, and a second press on something large that is still on its way.
-        if (DateTime.Now < busyUntil || opening == item.Label && DateTime.Now < openingUntil) return false;
-        busyUntil = DateTime.Now.AddSeconds(2);
+        if (DateTime.UtcNow < busyUntil || opening == item.Label && DateTime.UtcNow < openingUntil) return false;
+        busyUntil = DateTime.UtcNow.AddSeconds(2);
         try
         {
             if (!BarWindow.BringBackGame(item.Folder)) item.Run();
             Sounds.Play("open");
-            opening = item.Label; openingUntil = DateTime.Now.AddSeconds(30);
+            opening = item.Label; openingUntil = DateTime.UtcNow.AddSeconds(30);
             Say("Opening " + item.Label, 30);
             return true;
         }
@@ -1303,15 +1345,19 @@ class HomeWindow : DesktopWindow
     {
         gameLights = false;
         if (!lights.Match || !lights.Installed) return;
-        try { await lights.Show(Wallpapers.Colors()); }
+        try
+        {
+            string[] colors = await Task.Run(() => Wallpapers.Colors());   // it reads a picture
+            if (!gameLights) await lights.Show(colors);   // a game may have started meanwhile
+        }
         catch (Exception e) { if (!quiet) Say("Lights not changed: " + e.Message); }
     }
 
     // A game's cover colours, until you return to the home screen.
     async void GameLights(Item game)
     {
-        string[] colors = Lights.ColorsOf(game.Image as BitmapSource);
-        if (!lights.Match || !lights.Installed || colors == null) return;
+        string[] colors = lights.Match && lights.Installed ? Lights.ColorsOf(game.Image as BitmapSource) : null;
+        if (colors == null) return;
         gameLights = true; away = false;
         try { await lights.Show(colors); } catch (Exception) { }   // the game matters more than the lights
     }
@@ -1319,12 +1365,16 @@ class HomeWindow : DesktopWindow
     public async System.Threading.Tasks.Task SetMatch(bool on)
     {
         await lights.SetMatch(on);
-        if (on) await lights.Show(Wallpapers.Colors());
+        if (on) await lights.Show(await Task.Run(() => Wallpapers.Colors()));
     }
 
+    bool lightsBusy;
     async void RefreshLights()
     {
+        if (lightsBusy) return;
+        lightsBusy = true;
         try { await lights.Refresh(); } catch (Exception) { }   // not running: the menu says so
+        lightsBusy = false;
     }
 
     // The home page without its row of apps: there is nothing to go through.
@@ -1409,7 +1459,7 @@ class HomeWindow : DesktopWindow
 
     void OnPad(PadInput p)
     {
-        if (p.X != 0 || p.Y != 0 || p.Confirm || p.Back || p.Menu || p.Wallpaper || p.Play || p.Previous || p.Next) { padUsed = DateTime.Now; ShowHints(); }
+        if (p.X != 0 || p.Y != 0 || p.Confirm || p.Back || p.Menu || p.Wallpaper || p.Play || p.Previous || p.Next) { padUsed = DateTime.UtcNow; ShowHints(); }
         if (p.X != 0) MoveX(p.X);
         if (p.Y != 0) MoveY(p.Y);
         if (p.Confirm) Confirm();
@@ -1446,7 +1496,7 @@ class HomeWindow : DesktopWindow
         pad.Attach(System.Windows.Interop.HwndSource.FromHwnd(Handle));
         Every(1, Tick);
         RefreshMusic();
-        Every(3, RefreshMusic);
+        Every(3, delegate { if (!Resting || Shown("music")) RefreshMusic(); });
         Every(5, GiveBack);
         WallpaperLights(true);
         // Quick only while a controller can steer something here. During a game it just looks now and then whether that is over.
@@ -1470,7 +1520,7 @@ class HomeWindow : DesktopWindow
                 away = false;
                 if (gameLights) WallpaperLights(true);
                 Played.Update(allGames); FillShelf();
-                RefreshLights();
+                RefreshLights(); RefreshMusic();
             }
             OnPad(pad.Poll(active));
         };
@@ -1481,7 +1531,7 @@ class HomeWindow : DesktopWindow
         notices.Refresh();
         Every(3, delegate { if (Shown("notices")) notices.Refresh(); });
         Every(1, SyncBoards);
-        Every(5, RefreshLights);   // picks up changes made in the KB.Setup app
+        Every(5, delegate { if (!Resting || Sides.Any() || Shown("lights")) RefreshLights(); });   // picks up changes made in the KB.Setup app
         Dispatcher.BeginInvoke(new Action(delegate { LoadGames(); appMenu.Refresh(); bottomBar.Renew(); if (File.Exists(FirstRun.GuideFile(dir))) OpenGuide(); }), DispatcherPriority.ApplicationIdle);
         WindowsKey.Start(appMenu.Toggle);
         TakeMenuKey(); Look.Changed += TakeMenuKey;   // a copy of the settings can bring the other one

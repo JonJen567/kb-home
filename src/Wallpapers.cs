@@ -42,7 +42,9 @@ static class Wallpapers
 
     static Map settings; static DateTime read;
 
-    static Map Read(string path) { return (Map)new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(File.ReadAllText(path, Encoding.UTF8)); }
+    static Map Read(string path, int most = int.MaxValue) { return (Map)new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(Files.Text(path, most)); }
+    // What a wallpaper says about itself. A stranger wrote that, so it may not be of any size.
+    static Map About(string id) { return Read(Path.Combine(workshop, id, "project.json"), 8000000); }
 
     static Map Settings()
     {
@@ -215,7 +217,7 @@ static class Wallpapers
 
     // ---- For the home screen ----
 
-    static string Name(string id) { object title; return Read(Path.Combine(workshop, id, "project.json")).TryGetValue("title", out title) && title is string ? (string)title : id; }
+    static string Name(string id) { object title; return About(id).TryGetValue("title", out title) && title is string ? (string)title : id; }
 
     // What is on the main screen now.
     public static string Title()
@@ -264,7 +266,7 @@ static class Wallpapers
     public static string[] Colors()
     {
         string source, id = Covers ? Showing() : null;
-        if (id != null) { object preview = Inside(Read(Path.Combine(workshop, id, "project.json")), "preview"); source = Beside(Path.Combine(workshop, id), preview as string); }
+        if (id != null) { object preview = Inside(About(id), "preview"); source = Beside(Path.Combine(workshop, id), preview as string); }
         else source = Picture();
         if (string.IsNullOrEmpty(source) || !File.Exists(source)) return White;
         var picture = new BitmapImage();
