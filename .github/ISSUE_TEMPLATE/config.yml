@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A hole in security
+    url: https://github.com/JonJen567/kb-home/security
+    about: Tell us in private, under Report a vulnerability.
+  - name: Lights, sound mixer, game modes or storage
+    url: https://github.com/JonJen567/kb-setup/issues/new/choose
+    about: That is KB.Setup.
