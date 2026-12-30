@@ -83,6 +83,24 @@ abstract class Widget
         b.Background = on ? (Brush)Ui.Accent : Ui.Fill(26);
         ((TextBlock)b.Child).Foreground = on ? Ui.OnAccent : Ui.Fore;
     }
+    // What a widget shows while it has nothing: its sign, its name and what helps. In the middle, so that a large one is not a blank
+    // sheet, and the same in all of them. Where it is too low for that the sign stands beside the words.
+    protected FrameworkElement Nothing(string help, double edge = 0, string name = null)
+    {
+        WidgetKind kind = Widgets.Find(Spot.Kind);
+        double wide = Math.Max(0, Wide - 2 * edge);
+        bool under = High > 220;
+        TextBlock sign = Ui.Glyph(kind.Glyph, under ? 34 : 24), what = Ui.Bold(name ?? kind.Name, under ? 21 : 17), then = Ui.Text(help, under ? 17 : 15, Ui.Soft);
+        double side = under ? 84 : 54;
+        Border disc = Ui.Round(new Border { Width = side, Height = side, Background = Ui.Fill(22), Child = sign, VerticalAlignment = VerticalAlignment.Center }, side * 0.3);
+        foreach (TextBlock line in new[] { what, then }) { line.TextWrapping = TextWrapping.Wrap; line.TextAlignment = under ? TextAlignment.Center : TextAlignment.Left; }
+        FrameworkElement all;
+        if (under) { what.Margin = new Thickness(0, 18, 0, 4); all = Column(disc, what, then); all.MaxWidth = Math.Min(380, wide); }
+        else if (wide < 200) { what.TextAlignment = then.TextAlignment = TextAlignment.Center; all = Column(what, then); all.MaxWidth = wide; }
+        else { StackPanel words = Column(what, then); words.Margin = new Thickness(18, 0, 0, 0); words.MaxWidth = Math.Min(380, wide - side - 18); all = Row(disc, words); }
+        all.HorizontalAlignment = HorizontalAlignment.Center; all.VerticalAlignment = VerticalAlignment.Center;
+        return all;
+    }
     protected static TextBlock Heading(string text) { TextBlock t = Ui.Bold(text, 17); t.Foreground = Ui.Soft; t.Margin = new Thickness(0, 0, 0, 10); return t; }
     protected static T At<T>(T e, double left, double top, double right, double bottom) where T : FrameworkElement { e.Margin = new Thickness(left, top, right, bottom); return e; }
 }
@@ -125,7 +143,7 @@ static class Widgets
     public static WidgetKind Find(string id) { return All.FirstOrDefault(k => k.Id == id); }
 
     // kind:WxH, and @X,Y for one that has a fixed place
-    static IEnumerable<Spot> Make(string text) { return text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Split(':', 'x', '@', ',')).Select(p => new Spot { Kind = p[0], W = int.Parse(p[1]), H = int.Parse(p[2]), X = p.Length > 3 ? int.Parse(p[3]) : -1, Y = p.Length > 3 ? int.Parse(p[4]) : -1 }); }
+    static IEnumerable<Spot> Make(string text) { return text.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => (t.Split(':')[0] + ' ' + t.Split(':')[1].Replace('x', ' ')).Split(' ', '@', ',')).Select(p => new Spot { Kind = p[0], W = int.Parse(p[1]), H = int.Parse(p[2]), X = p.Length > 3 ? int.Parse(p[3]) : -1, Y = p.Length > 3 ? int.Parse(p[4]) : -1 }); }
 
     // What the other screens show with each ready-made layout, except the standard one. The first screen and those after it
     // differ. They are made for twelve cells across and five down, and fill a larger screen too.
@@ -174,7 +192,7 @@ static class Widgets
         string lights = home == null || home.Lights.Installed ? "lights" : "notes", text = null;
         if (board == "home") return Page(home, screens, strip, cols, rows);
         if (board == PanelWindow.Notices) text = "notices:4x" + Math.Max(1, Math.Min(3, rows - 2)) + " calendar:4x2";
-        if (board == PanelWindow.Quick) text = "switches:4x2 music:4x1" + (lights == "lights" ? " lights:4x1" : "");
+        if (board == PanelWindow.Quick) text = "switches:4x2 mixer:4x" + (rows > 5 ? 2 : 1) + " music:4x1" + (lights == "lights" ? " lights:4x1" : "");
         if (side && screens == "Minimal") text = Minimal(first, cols, rows);
         else if (side && screens != "Console") return Stretch(Screen(screens, first, lights), home, cols, rows, 5);
         else if (board == "strip" && strip != "Standard") return Stretch(Strip(strip), home, cols, rows, 2);
@@ -631,7 +649,7 @@ class WeatherWidget : Widget
         askedOver = Look.Private("weather");
         face.Children.Clear();
         TextBox box = Fields.Text("Your town or city");
-        TextBlock note = Ui.Text("Press Enter to find it. The name is sent to open-meteo.com.", 14, Ui.Soft);
+        TextBlock note = Ui.Text("Press Enter to find it. The name is sent to open-meteo.com.", 15, Ui.Soft);
         note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(0, 8, 0, 0);
         box.KeyDown += async delegate(object s, KeyEventArgs e)
         {
@@ -654,7 +672,18 @@ class WeatherWidget : Widget
             }
             catch (Exception) { note.Text = "No answer. Is the PC online?"; }
         };
-        StackPanel all = Column(Spot.H > 1 ? Heading("Weather") : new TextBlock { Height = 0 }, Fields.Frame(box), note);
+        // The sign stands over it where there is room, and beside it in a low one that is wide enough.
+        bool tall = High > 220, beside = !tall && Wide > 400;
+        StackPanel all = Column(Fields.Frame(box), note);
+        if (tall)
+        {
+            TextBlock name = Ui.Bold("Weather", 21); name.HorizontalAlignment = HorizontalAlignment.Center; name.Margin = new Thickness(0, 6, 0, 14);
+            all.Children.Insert(0, name); all.Children.Insert(0, new Sign { Width = 84, Height = 84, Code = 2 });
+            note.TextAlignment = TextAlignment.Center;
+        }
+        all.Width = Math.Min(420, beside ? Wide - 82 : Wide);
+        if (beside) all = Row(new Sign { Width = 64, Height = 64, Code = 2, VerticalAlignment = VerticalAlignment.Center }, At(all, 18, 0, 0, 0));
+        all.HorizontalAlignment = HorizontalAlignment.Center; all.VerticalAlignment = VerticalAlignment.Center;
         all.Tag = "ask";
         face.Children.Add(all);
     }
@@ -766,12 +795,13 @@ class LightsWidget : Widget
     Border power, match;
     StackPanel dim, colors;
     Level brightness;
+    protected override double Padding { get { return Spot.H > 1 ? 26 : 22; } }
 
     protected override UIElement Build()
     {
         Lights lights = Home.Lights;
         bool tall = Spot.H > 1;
-        double inner = Wide - 20;
+        double edge = tall ? 10 : 0, inner = Wide - 2 * edge;   // a low one begins and ends where the others with one row do
         power = Button("", "Lights on or off", 60, delegate { Change(lights.SetPower(!lights.Power)); });
         match = Button("", "Match lights to wallpaper", 60, delegate { Change(Home.SetMatch(!lights.Match)); });
         var controls = Row(power);
@@ -781,7 +811,7 @@ class LightsWidget : Widget
         note.MouseLeftButtonUp += delegate { if (Home.Lights.Online) return; try { Lights.OpenApp(); note.Text = "Starting"; } catch (Exception e) { note.Text = e.Message; } };
         controls.Children.Add(note);
         controls.Margin = new Thickness(-8, 0, 0, 0);
-        brightness = new Level(Math.Min(560, inner - 60), delegate(double v) { Change(lights.SetBrightness((int)Math.Round(Math.Max(1, v * 100)))); });
+        brightness = new Level(Math.Min(560, inner - 42), delegate(double v) { Change(lights.SetBrightness((int)Math.Round(Math.Max(1, v * 100)))); });
         dim = Row(At(Ui.Glyph("", 22), 0, 0, 18, 0), brightness);
         lights.Changed += Show; OnLeave(delegate { lights.Changed -= Show; });
         StackPanel all;
@@ -800,7 +830,7 @@ class LightsWidget : Widget
             all = Column(controls, colors, dim);
         }
         else all = Column(controls, At(dim, 0, 10, 0, 0));
-        all.Margin = new Thickness(10, 0, 10, 0);
+        all.Margin = new Thickness(edge, 0, edge, 0);
         Show();
         return all;
     }
@@ -859,13 +889,21 @@ class GamesWidget : Widget
         if (now == shown) return;
         shown = now;
         row.Children.Clear();
-        if (games.Count == 0) row.Children.Add(new TextBlock { Text = "Games you play show up here", FontSize = 17, Foreground = Ui.Soft, VerticalAlignment = VerticalAlignment.Center });
+        if (games.Count == 0) row.Children.Add(Nothing("Games you play show up here"));
         foreach (Item one in games)
         {
             Item game = one;
             ImageSource cover = game.CoverFile == null ? null : Pictures.Load(game.CoverFile, (int)(wide * 1.5));
             var face = new PressBox { Width = wide, Height = tall, Margin = new Thickness(row.Children.Count == 0 ? 0 : 14, 0, 0, 0), Background = cover != null ? (Brush)Ui.Picture(cover) : Ui.Tile(game.Tint), Cursor = Cursors.Hand };
-            if (cover == null && game.Image != null) face.Child = new Image { Source = game.Image, Width = wide * 0.55, Height = wide * 0.55 };
+            if (cover == null)
+            {
+                // Without a cover nothing else tells which one it is.
+                TextBlock name = Ui.Bold(game.Label, tall > 200 ? 18 : 14);
+                name.Foreground = Brushes.White; name.TextAlignment = TextAlignment.Center; name.VerticalAlignment = VerticalAlignment.Bottom; name.Margin = new Thickness(10, 0, 10, tall > 200 ? 18 : 8);
+                var both = new Grid(); both.Children.Add(name);
+                if (game.Image != null) { double size = wide * (tall > 200 ? 0.55 : 0.46); both.Children.Add(new Image { Source = game.Image, Width = size, Height = size, Margin = new Thickness(0, 0, 0, tall > 200 ? 0 : 20) }); }
+                face.Child = both;
+            }
             row.Children.Add(HomeWindow.Click(Ui.Round(face, 18), "Play " + game.Label, delegate { Home.OpenGame(game); }));
         }
     }
@@ -1040,7 +1078,7 @@ class NetworkWidget : Widget
     {
         bool narrow = Spot.W < 3;
         if (narrow) down.FontSize = up.FontSize = 20;
-        Func<string, TextBlock, string, UIElement> one = (glyph, value, name) => Row(At(Ui.Glyph(glyph, narrow ? 16 : 20), 0, 0, 12, 0), Column(value, Ui.Text(name, 14, Ui.Soft)));
+        Func<string, TextBlock, string, UIElement> one = (glyph, value, name) => Row(At(Ui.Glyph(glyph, narrow ? 16 : 20), 0, 0, 12, 0), Column(value, Ui.Text(name, 15, Ui.Soft)));
         var both = new Grid { VerticalAlignment = VerticalAlignment.Center };
         if (narrow) return Column(one("", down, "Down"), one("", up, "Up"));
         both.ColumnDefinitions.Add(new ColumnDefinition()); both.ColumnDefinitions.Add(new ColumnDefinition());
@@ -1097,7 +1135,7 @@ class BatteryWidget : Widget
         list.Children.Clear();
         if (Batteries.Any) Add("This PC", Batteries.Level, Batteries.Charging);
         if (Home.Pad.Battery >= 0) Add("Controller", Home.Pad.Battery, Home.Pad.Charging);
-        if (list.Children.Count == 0) list.Children.Add(Ui.Text("No controller connected", 17, Ui.Soft));
+        if (list.Children.Count == 0) list.Children.Add(Nothing("No controller connected"));
     }
     void Add(string name, int percent, bool charging)
     {
@@ -1166,6 +1204,7 @@ class NotesWidget : Widget
         pause.Tick += delegate { save(); };
         box.TextChanged += delegate { pause.Stop(); pause.Start(); };
         OnLeave(save);
+        box.Tag = "";   // the hint stands in the middle instead
         Border frame = Fields.Frame(box);
         frame.Background = null; frame.BorderThickness = new Thickness(0); frame.Padding = new Thickness(4);
         TextBlock sign = Ui.Glyph("\uE73A", 18); sign.Foreground = Ui.Soft;
@@ -1175,7 +1214,14 @@ class NotesWidget : Widget
         var all = new DockPanel();
         DockPanel.SetDock(add, Dock.Right);
         all.Children.Add(add); all.Children.Add(frame);
-        return all;
+        FrameworkElement nothing = Nothing("Write something to remember", 38);
+        nothing.IsHitTestVisible = false;
+        Action show = delegate { nothing.Visibility = box.Text == "" && !box.IsKeyboardFocusWithin ? Visibility.Visible : Visibility.Collapsed; };
+        box.TextChanged += delegate { show(); }; box.IsKeyboardFocusWithinChanged += delegate { show(); };
+        show();
+        var layers = new Grid();
+        layers.Children.Add(all); layers.Children.Add(nothing);
+        return layers;
     }
 
     // ---- Lines to tick off. They are signs in the text itself, so the note stays a text that can be copied anywhere. ----
@@ -1268,9 +1314,7 @@ class PhotosWidget : Widget
         if (turn++ % 5 != 0 && files != null) return;
         if (folder == "")
         {
-            TextBlock text = Ui.Text("Choose a folder with photos", 17, Ui.Soft);
-            text.HorizontalAlignment = HorizontalAlignment.Center;
-            face.Child = Column(Ui.Glyph("", 40), At(text, 0, 14, 0, 0));
+            face.Child = Nothing("Press to choose the folder they are in", 20);
             return;
         }
         if (looking) return;
@@ -1282,9 +1326,7 @@ class PhotosWidget : Widget
         looking = false;
         if (folder != Look.Private("photos")) { Tick(); return; }   // another one was chosen meanwhile
         files = picture == null ? null : all; filesOf = folder;   // without one it is looked for again in a minute: the drive may come back, or photos may be put there
-        TextBlock says = picture != null ? null : Ui.Text(all == null ? "The folder with your photos cannot be reached" : all.Length == 0 ? "No photos in that folder" : "The photos in that folder cannot be read", 17, Ui.Soft);
-        if (says != null) { says.HorizontalAlignment = HorizontalAlignment.Center; says.VerticalAlignment = VerticalAlignment.Center; says.TextAlignment = TextAlignment.Center; says.TextWrapping = TextWrapping.Wrap; says.Margin = new Thickness(16, 0, 16, 0); }
-        face.Child = says;
+        face.Child = picture != null ? null : Nothing(all == null ? "The folder with your photos cannot be reached" : all.Length == 0 ? "No photos in that folder" : "The photos in that folder cannot be read", 20);
         face.Background = picture == null ? (Brush)Ui.Fill(1) : Ui.Picture(picture);
     }
 }

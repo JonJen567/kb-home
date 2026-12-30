@@ -28,7 +28,7 @@ After that you can change every part by itself.
 - **An app menu of your own** on the Windows key: compact, normal or over the whole screen, as tiles or a list. Choose what it shows, and hide apps you never use. Its search finds apps and settings by the name Windows gives them in your language, and your own files and folders. It does sums, and can search the web.
 - **Small helpers**: let the PC go to sleep after a while or when Steam is done downloading, or keep it awake for a few hours. Save a copy of all your settings, and use it on another PC.
 - **Controllers**: DualSense, DualShock 4 and Xbox, with their battery. The apps, games, widgets and menus can all be used with one.
-- **Notifications and quick settings of your own**: press the clock on the bar for your notifications and a calendar, or the network sign for Wi-Fi, Bluetooth, volume, speakers, music and lights. Both are made of widgets, so you can change what is in them. They use nothing while closed, and the ones from Windows are one press away.
+- **Notifications and quick settings of your own**: press the clock on the bar for your notifications and a calendar, or the network sign for Wi-Fi, Bluetooth, the volume of each program, music and lights. Both are made of widgets, so you can change what is in them. They use nothing while closed, and the ones from Windows are one press away.
 - **Widgets**: 23 of them, such as weather for the next hours and days, music, the programs that are open, the volume of each, calendar, processor, graphics card, network, notes with lines to tick off, timer and photos. With KB.Setup the lights can dim while the timer runs. Drag them where you want, change their size, and put them on the home page, on a page of their own or on every other screen, each with its own set.
 - **Looks**: 30 themes, some with an accent of their own, that colour every screen as softly or strongly as you like, accent colours, 20 layouts with other screens to match, small pictures of every theme and layout before you choose, another theme at night, undo with Ctrl+Z, things to the left, in the centre or to the right, corners, tile sizes, and eleven sets of quiet sounds that are off until you want them. Save a look, or share its file. KB.Setup can wear the same look.
 - **Text**: names under the apps on the home screen, ten fonts that are easy to read from a distance, one for the text and another for the clock and headings if you like, sizes and thicker letters. Layouts bring a font that suits them, unless you chose your own. Any other font on the PC works too, and so do font files you put in the folder `fonts`.
@@ -60,7 +60,7 @@ It needs 64-bit Windows 11 and no administrator rights. Remove it under Settings
 | Ctrl+F, Ctrl+H on a game | makes it a favourite, or hides it |
 | Ctrl+R on the games page, or R3 on a controller | picks a game for you |
 | Ctrl+Enter on a file in the app menu | the folder it lies in |
-| Ctrl+Alt+M, or Options (Menu on Xbox) on a controller | the control menu, with all settings. Windows+Ctrl+K can be chosen instead, under System |
+| Ctrl+Alt+M, or Options (Menu on Xbox) on a controller | the control menu, with all settings and a search among them. Windows+Ctrl+K can be chosen instead, under System |
 | Windows+Ctrl+W | the widgets over your open windows, and back again |
 | Control menu > Look | styles, themes and everything about how it looks |
 | Control menu > Bar | the bar, and the switch that brings the taskbar back |

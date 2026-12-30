@@ -113,7 +113,7 @@ class SwitchesWidget : Widget
             RadioKind kind = one;
             switches[kind] = Make(kind == RadioKind.WiFi ? "Wi-Fi" : "Bluetooth", kind == RadioKind.WiFi ? "\uE701" : "\uE702", " ", delegate { Switch(kind); });
         }
-        foreach (string[] page in pages) { string address = page[2]; Tile t = Make(page[0], page[1], "Open in Windows", delegate { Open(address); }); Leaves(t); links.Add(t); }
+        foreach (string[] page in pages) { string address = page[2]; Tile t = Make(page[0], page[1], " ", delegate { Open(address); }); Leaves(t); links.Add(t); }
         Fill();
         OnLeave(delegate { left = true; });
         Find();
@@ -153,7 +153,8 @@ class SwitchesWidget : Widget
         return t;
     }
 
-    // These are no switches: a small arrow in the corner, and no fill.
+    // These are no switches: a small arrow in the corner, no fill, and no state, as Windows does not tell it. The empty line keeps the names
+    // in a row with those of the switches.
     static void Leaves(Tile t)
     {
         UIElement inside = t.Box.Child; t.Box.Child = null;
@@ -161,6 +162,8 @@ class SwitchesWidget : Widget
         arrow.HorizontalAlignment = HorizontalAlignment.Right; arrow.VerticalAlignment = VerticalAlignment.Top; arrow.Margin = new Thickness(0, 14, 4, 0); arrow.Opacity = 0.65;
         var both = new Grid(); both.Children.Add(inside); both.Children.Add(arrow);
         t.Box.Child = both; t.Box.Background = System.Windows.Media.Brushes.Transparent; t.Box.BorderThickness = new Thickness(1); t.Box.BorderBrush = Ui.Fill(40);
+        t.Box.ToolTip = "Opens in Windows";
+        System.Windows.Automation.AutomationProperties.SetName(t.Box, t.Name.Text + ", opens in Windows");
     }
 
     static void Light(Tile t, string state, bool on)

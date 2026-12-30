@@ -278,8 +278,15 @@ class Shelf : Canvas
             b.Viewbox = new Rect(0, (1 - part) * 0.3, 1, part);
             face.Children.Add(Layer(b));
         }
-        else face.Children.Add(Layer(Ui.Tile(game.Tint)));
-        face.Children.Add(Layer(Shade(235, 0.3)));
+        else
+        {
+            face.Children.Add(Layer(Ui.Tile(game.Tint)));
+            // Without a picture the sign of the game fills the right half, which would be empty.
+            FrameworkElement sign = Sign(game, tall * 0.62);
+            sign.HorizontalAlignment = HorizontalAlignment.Right; sign.VerticalAlignment = VerticalAlignment.Center; sign.Margin = new Thickness(0, 0, Math.Max(24, (w * 0.5 - tall * 0.62) / 2), 0);
+            face.Children.Add(sign);
+        }
+        face.Children.Add(Layer(Shade((byte)(art == null && cover == null ? 120 : 235), 0.3)));
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(34, 0, 34, 28), MaxWidth = w - 68 };
         BitmapSource logo = cover != null ? null : Pictures.Logo(game.Logo == null ? null : game.Logo());
         if (logo != null)
@@ -290,10 +297,9 @@ class Shelf : Canvas
         }
         else if (cover == null)   // a cover has the title in it
         {
-            if (art == null && game.Image != null)
-                words.Children.Add(new Image { Source = game.Image, Height = tall * 0.3, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 14) });
             TextBlock title = Line(game.Label, 40, Brushes.White);
             title.FontWeight = FontWeights.SemiBold;
+            if (art == null) { title.TextWrapping = TextWrapping.Wrap; title.MaxHeight = tall * 0.5; title.MaxWidth = Math.Max(200, w * 0.5 - 34); title.HorizontalAlignment = HorizontalAlignment.Left; }
             words.Children.Add(title);
         }
         words.Children.Add(Line(Played.About(game), 19, Ui.White(225)));
@@ -306,17 +312,36 @@ class Shelf : Canvas
         BitmapSource cover = Pictures.Load(game.CoverFile, (int)(w * 1.3));
         var face = new Grid();
         face.Children.Add(Layer(cover != null ? (Brush)Ui.Picture(cover) : Ui.Tile(game.Tint)));
-        if (cover == null && game.Image != null)
+        if (cover == null)
         {
-            var icon = new Image { Source = game.Image, Width = w * 0.5, Height = w * 0.5 };
-            RenderOptions.SetBitmapScalingMode(icon, BitmapScalingMode.HighQuality);
-            face.Children.Add(icon);
+            FrameworkElement sign = Sign(game, w * 0.56);
+            sign.Margin = new Thickness(0, 0, 0, tall * 0.14);
+            face.Children.Add(sign);
         }
-        face.Children.Add(Layer(Shade(225, 0.62)));
+        face.Children.Add(Layer(Shade((byte)(cover == null ? 120 : 225), 0.62)));
         TextBlock when = Line(Played.When(game).Substring(7), 17, Ui.White(225));
         when.Text = char.ToUpper(when.Text[0]) + when.Text.Substring(1);
         when.FontWeight = FontWeights.SemiBold; when.VerticalAlignment = VerticalAlignment.Bottom; when.Margin = new Thickness(20, 0, 20, 18);
+        if (cover == null)
+        {
+            // A cover has the title in it. Here it has to be written.
+            when.FontWeight = FontWeights.Normal; when.Margin = new Thickness(0);
+            TextBlock name = Line(game.Label, 20, Brushes.White); name.FontWeight = FontWeights.SemiBold;
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(20, 0, 20, 16) };
+            words.Children.Add(name); words.Children.Add(when);
+            face.Children.Add(words);
+            return face;
+        }
         face.Children.Add(when);
         return face;
+    }
+
+    // The picture of a game that has no cover, or a controller for one that has none at all.
+    static FrameworkElement Sign(Item game, double size)
+    {
+        if (game.Image == null) return new TextBlock { Text = "\uE7FC", FontFamily = Ui.Icons, FontSize = size * 0.8, Foreground = Ui.White(70), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var picture = new Image { Source = game.Image, Width = size, Height = size };
+        RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+        return picture;
     }
 }

@@ -101,8 +101,8 @@ class Strip : Canvas
             Ui.Press(face);
             tiles.Add(tile); Children.Add(tile);
             if (!Named) continue;
-            var name = new TextBlock { Text = items[i].Label, FontSize = 15, Width = big * small, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
-            Canvas.SetTop(name, bigHeight + 4);
+            var name = new TextBlock { Text = items[i].Label, FontSize = 17, Width = big * small, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, IsHitTestVisible = false };
+            Canvas.SetTop(name, bigHeight + 3);
             names.Add(name); Children.Add(name);
         }
         if (items.Count > 0) Select(Math.Min(Selected, items.Count - 1), false);
@@ -872,7 +872,7 @@ class HomeWindow : DesktopWindow
     void BuildMusic(Grid root)
     {
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
-        song.FontSize = 18; song.FontWeight = FontWeights.SemiBold; artist.FontSize = 15; artist.Foreground = Ui.White(190);
+        song.FontSize = 18; song.FontWeight = FontWeights.SemiBold; artist.FontSize = 16; artist.Foreground = Ui.White(190);
         song.MaxWidth = artist.MaxWidth = 420; song.TextTrimming = artist.TextTrimming = TextTrimming.CharacterEllipsis;
         names.Children.Add(song); names.Children.Add(artist);
         musicPanel.Children.Add(cover);

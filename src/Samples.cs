@@ -138,8 +138,10 @@ class Sample : FrameworkElement
             under.draw(dc, r);
             dc.PushTransform(new ScaleTransform(w / 1920, h / 1080));
             Brush panel = Down(t.Top, t.Bottom), ink = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 170), accent = Ui.Solid(t.Own ?? Ui.Lamps);
-            if (on("topLine")) TopLine(dc, panel, ink, 1920);
             double corner = text("corners") == "Square" ? 0.12 : text("corners") == "Soft" ? 0.55 : 1;
+            // Those with nothing on the wallpaper would all be the same picture. What sets them apart is the app menu, so there it is open.
+            if (!on("row") && text("middle") == "Nothing") Menu(dc, s, t, accent, corner, false);
+            if (on("topLine")) TopLine(dc, panel, ink, 1920);
             if (text("barShow") == "At the edge") Box(dc, ink, 660, 1034, 600, 26, 13);   // larger than it is, or it would not be seen
             if (text("barShow") == "Always") Bar(dc, s, t, Full(((SolidColorBrush)accent).Color), corner, 1920, 1080, 7);
             dc.Pop();
@@ -236,46 +238,51 @@ class Sample : FrameworkElement
 
     public static Sample OfMenu(Map s, double w, double h)
     {
-        Func<string, string> text = key => (string)s[key];
-        Func<string, bool> on = key => (bool)s[key];
         return new Sample(w, h, delegate(DrawingContext dc, Rect r)
         {
             Theme t = Look.Theme;
             Wallpaper(dc, r, t);
             dc.PushTransform(new ScaleTransform(w / 1920, h / 1080));
-            string size = text("menuSize"), view = text("menuView"), icons = text("menuIcons");
-            bool full = size == "Full screen", side = size == "Side";
-            double pw = full ? 1920 : side ? 520 : size == "Wide" ? 1400 : size == "Normal" ? 1040 : 660, ph = full ? 1080 : side ? 950 : size == "Wide" ? 560 : size == "Small" ? 420 : size == "Compact" ? 680 : 780;
-            double x = text("menuPlace") == "Left" ? 24 : text("menuPlace") == "Right" ? 1920 - pw - 24 : (1920 - pw) / 2, y = full ? 0 : 1080 - ph - 106;
-            Brush ink = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 190), soft = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 90), thin = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 36);
-            Box(dc, Down(t.Top, t.Bottom), x, y, pw, ph, full ? 0 : 50 * Look.Corner);
-            if (!full) Box(dc, ink, 760, 1010, 400, 46, 23);   // the bar below it
-            double edge = full ? 320 : 44, left = x + edge, wide = pw - 2 * edge, at = y + (full ? 110 : 44), end = y + ph - 40;
-            Box(dc, thin, left, at, wide, 64, 32 * Look.Corner); Box(dc, ink, left + 26, at + 22, 150, 20, 10);
-            at += 100;
-            // Every part has a heading and a row or two of what it shows.
-            var parts = new[] { "menuRecent", "menuHome", "menuFolders", "menuAll" }.Where(on).ToList();
-            double icon = (icons == "Small" ? 52 : icons == "Large" ? 92 : 70) * (view == "Tiles" ? 1 : 0.72), step = view == "Tiles" ? icon + 62 : icon + (view == "Cards" ? 44 : 26);
-            int across = Math.Max(1, (int)(wide / (view == "Tiles" ? icon + 84 : view == "Cards" ? 320 : 480))), count = 0;
-            foreach (string part in parts)
-            {
-                if (at + 30 + step > end) break;
-                Box(dc, soft, left, at, 130, 18, 9); at += 40;
-                int rows = part == parts.Last() ? 99 : view == "List" ? 3 : 1;
-                for (int row = 0; row < rows && at + step <= end; row++, at += step)
-                    for (int i = 0; i < across; i++, count++)
-                    {
-                        double cell = wide / across, cx = left + i * cell;
-                        Brush face = count == 0 ? Ui.Accent : ink;
-                        if (view == "Tiles") { Box(dc, face, cx + (cell - icon) / 2, at, icon, icon, icon * 0.27); Box(dc, soft, cx + (cell - icon) / 2 - 6, at + icon + 14, icon + 12, 14, 7); continue; }
-                        if (view == "Cards") Box(dc, thin, cx + 6, at, cell - 12, step - 14, 24 * Look.Corner);
-                        Box(dc, face, cx + (view == "Cards" ? 22 : 4), at + (view == "Cards" ? (step - 14 - icon) / 2 : 0), icon, icon, icon * 0.27);
-                        Box(dc, soft, cx + icon + (view == "Cards" ? 40 : 26), at + (view == "Cards" ? (step - 14) / 2 - 8 : icon / 2 - 8), Math.Min(190, cell - icon - 60), 16, 8);
-                    }
-                at += 22;
-            }
+            Menu(dc, s, t, Ui.Accent, Look.Corner, true);
             dc.Pop();
         });
+    }
+
+    static void Menu(DrawingContext dc, Map s, Theme t, Brush accent, double corner, bool bar)
+    {
+        Func<string, string> text = key => (string)s[key];
+        Func<string, bool> on = key => (bool)s[key];
+        string size = text("menuSize"), view = text("menuView"), icons = text("menuIcons");
+        bool full = size == "Full screen", side = size == "Side";
+        double pw = full ? 1920 : side ? 520 : size == "Wide" ? 1400 : size == "Normal" ? 1040 : 660, ph = full ? 1080 : side ? 950 : size == "Wide" ? 560 : size == "Small" ? 420 : size == "Compact" ? 680 : 780;
+        double x = text("menuPlace") == "Left" ? 24 : text("menuPlace") == "Right" ? 1920 - pw - 24 : (1920 - pw) / 2, y = full ? 0 : 1080 - ph - 106;
+        Brush ink = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 190), soft = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 90), thin = Solid(t.Light ? Color.FromRgb(22, 24, 30) : Colors.White, 36);
+        Box(dc, Down(t.Top, t.Bottom), x, y, pw, ph, full ? 0 : 50 * corner);
+        if (bar && !full) Box(dc, ink, 760, 1010, 400, 46, 23);   // the bar below it
+        double edge = full ? 320 : 44, left = x + edge, wide = pw - 2 * edge, at = y + (full ? 110 : 44), end = y + ph - 40;
+        Box(dc, thin, left, at, wide, 64, 32 * corner); Box(dc, ink, left + 26, at + 22, 150, 20, 10);
+        at += 100;
+        // Every part has a heading and a row or two of what it shows.
+        var parts = new[] { "menuRecent", "menuHome", "menuFolders", "menuAll" }.Where(on).ToList();
+        double icon = (icons == "Small" ? 52 : icons == "Large" ? 92 : 70) * (view == "Tiles" ? 1 : 0.72), step = view == "Tiles" ? icon + 62 : icon + (view == "Cards" ? 44 : 26);
+        int across = Math.Max(1, (int)(wide / (view == "Tiles" ? icon + 84 : view == "Cards" ? 320 : 480))), count = 0;
+        foreach (string part in parts)
+        {
+            if (at + 30 + step > end) break;
+            Box(dc, soft, left, at, 130, 18, 9); at += 40;
+            int rows = part == parts.Last() ? 99 : view == "List" ? 3 : 1;
+            for (int row = 0; row < rows && at + step <= end; row++, at += step)
+                for (int i = 0; i < across; i++, count++)
+                {
+                    double cell = wide / across, cx = left + i * cell;
+                    Brush face = count == 0 ? accent : ink;
+                    if (view == "Tiles") { Box(dc, face, cx + (cell - icon) / 2, at, icon, icon, icon * 0.27); Box(dc, soft, cx + (cell - icon) / 2 - 6, at + icon + 14, icon + 12, 14, 7); continue; }
+                    if (view == "Cards") Box(dc, thin, cx + 6, at, cell - 12, step - 14, 24 * corner);
+                    Box(dc, face, cx + (view == "Cards" ? 22 : 4), at + (view == "Cards" ? (step - 14 - icon) / 2 : 0), icon, icon, icon * 0.27);
+                    Box(dc, soft, cx + icon + (view == "Cards" ? 40 : 26), at + (view == "Cards" ? (step - 14) / 2 - 8 : icon / 2 - 8), Math.Min(190, cell - icon - 60), 16, 8);
+                }
+            at += 22;
+        }
     }
 
     // ---- The second screen with its widgets ----

@@ -85,12 +85,7 @@ class MixerWidget : Widget
         if (now != shown)
         {
             shown = now; list.Children.Clear(); lines.Clear();
-            if (all.Count == 0)
-            {
-                TextBlock words = Ui.Text("No program has a sound now. Those that do come up here by themselves.", 17, Ui.Soft);
-                words.TextWrapping = TextWrapping.Wrap;
-                list.Children.Add(words);
-            }
+            if (all.Count == 0) list.Children.Add(Nothing("No program has a sound now. Those that do come up here."));
             foreach (Voice v in all) Make(v);
         }
         for (int i = 0; i < all.Count; i++) { lines[i].Voice = all[i]; Update(lines[i]); }

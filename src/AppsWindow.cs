@@ -69,7 +69,7 @@ static class WindowsKey
 // The app menu: search and every app, in the look of the home screen. Opens with the Windows key.
 class AppsWindow : Window
 {
-    class Tile { public Brush Rest; public string Name, Path; public Action Run, Open; public Border Box; public string App, File; }   // App: its name in the Start menu. File: where a file or folder that was found lies. Open: opens it, also where a press only shows it
+    class Tile { public Brush Rest; public string Name, Path; public Action Run, Open; public Border Box; public string App, File, Setting; }   // Setting: the section of the settings it is from. App: its name in the Start menu. File: where a file or folder that was found lies. Open: opens it, also where a press only shows it
 
     readonly HomeWindow home;
     readonly TextBox search = new TextBox { FontSize = 22, Foreground = Ui.Fore, CaretBrush = Ui.Fore, Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center };
@@ -189,7 +189,8 @@ class AppsWindow : Window
 
     public void Toggle() { if (IsVisible) Hide(); else Open(); }
 
-    public void Open()
+    // Everything but showing it. A test picture stops here: a window that came up would take the keyboard from whoever uses the PC.
+    public void Ready()
     {
         if (late) { late = false; Fill(); }
         Shape();
@@ -198,6 +199,11 @@ class AppsWindow : Window
         System.Windows.Automation.AutomationProperties.SetName(search, empty.Text);
         closed = false; search.Text = ""; Filter();
         hint.Text = Hint;
+    }
+
+    public void Open()
+    {
+        Ready();
         Ui.Appear(this); home.Bar.Raise(); Activate();
         Native.ToFront(Handle);
         search.Focus(); Keyboard.Focus(search);
@@ -323,8 +329,8 @@ class AppsWindow : Window
         return picture;
     }
 
-    // With "where" it is a line of its own kind, in every view: the names of files are long, and the same name can lie in two places.
-    Tile MakeTile(string name, string path, ImageSource icon, Action run, string glyph = null, string where = null)
+    // With "where" it is a line of its own kind, in every view: the names of files and settings are long, and the same name can lie in two places.
+    Tile MakeTile(string name, string path, ImageSource icon, Action run, string glyph = null, string where = null, bool file = false)
     {
         double size = where != null ? 32 : IconSize;
         bool cards = Cards && where == null, lines = Lines || cards || where != null;
@@ -342,7 +348,7 @@ class AppsWindow : Window
             else
             {
                 // The ending is a part of its own, as it tells what a file is: only what stands before it gives way when there is no room.
-                string end = FileKind.Tail(name);
+                string end = file ? FileKind.Tail(name) : "";
                 text.Text = name.Substring(0, name.Length - end.Length);
                 var last = new TextBlock { Text = end, FontSize = 15, VerticalAlignment = VerticalAlignment.Center };
                 var whole = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
@@ -419,7 +425,7 @@ class AppsWindow : Window
             if (recent.Count > 0) { Heading("Used last"); Add(recent); }
             if (Look.On("menuHome") && favourites.Count > 0) { Heading("Home screen"); Add(favourites); }
             if (Look.On("menuFolders")) { Heading("Folders and Windows"); Add(windows.Take(12).ToList()); }
-            if (Look.On("menuAll")) { Heading("All apps"); Add(all.Where(t => !hidden.Contains(t.Name)).ToList()); }
+            if (Look.On("menuAll")) { Heading("All apps"); Add(all.Where(t => !hidden.Contains(t.Name) && !AppEntry.Aside(t.Name, t.Path)).ToList()); }
             if (shown.Count == 0) area.Children.Add(new TextBlock { Text = Look.On("menuFiles") ? "Type the name of an app, a file or a setting." : "Type the name of an app, a folder or a setting.", Width = inner - 20, FontSize = 17, Foreground = Ui.Soft, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 8, 10, 0) });
         }
         else
@@ -429,8 +435,8 @@ class AppsWindow : Window
             bool look = !closed && Look.On("menuFiles") && sum == null && query.Length >= FileSearch.Letters;
             if (sum != null) Add(new List<Tile> { MakeTile("= " + sum, "", null, delegate { Clipboard.SetText(sum); home.Tell("Copied " + sum); }, "\uE8EF") });
             Add(favourites.Concat(windows).Concat(all).Where(t => names.Add(t.Name)).Select(t => Tuple.Create(Score(t.Name, t.Path, query), t))
-                .Where(t => t.Item1 >= 0).OrderBy(t => t.Item1).ThenBy(t => t.Item2.Name.Length).Select(t => t.Item2).ToList());
-            if (query.Length > 1) Add(home.Menu.Find(query).Where(f => f.Item1 != "Apps" || !names.Contains(f.Item2)).Select(f => MakeTile(f.Item1 + ": " + f.Item2, "", null, delegate { home.Menu.Open(f.Item1, f.Item2); }, "\uE713")).ToList());
+                .Where(t => t.Item1 >= 0).OrderBy(t => AppEntry.Aside(t.Item2.Name, t.Item2.Path)).ThenBy(t => t.Item1).ThenBy(t => t.Item2.Name.Length).Select(t => t.Item2).ToList());
+            if (query.Length > 1) Settings(home.Menu.Find(query).Where(f => f.Item1 != "Apps" || !names.Contains(f.Item2)));
             further = new List<Tile> { MakeTile(Look.On("menuFiles") ? "Search in Explorer" : "Search files", "", null, delegate { Ui.Start("search-ms:query=" + Uri.EscapeDataString(query)); }, "\uE8B7") };
             if (web != "Off" && sum == null) further.Add(MakeTile("Search with " + web, "", null, delegate { Ui.Start(WebSearch(web, query)); }, "\uE774"));
             Add(further);
@@ -443,6 +449,21 @@ class AppsWindow : Window
         Choose(shown.FirstOrDefault(), false);
         if (wanted != "") LookForFiles();
     }
+
+    // What fits in KB.Home's own settings: its name, and under it the section it is in.
+    void Settings(IEnumerable<Tuple<string, string>> found)
+    {
+        List<Tile> rows = found.Select(delegate(Tuple<string, string> f)
+        {
+            Tile one = MakeTile(f.Item2, "", null, delegate { home.Menu.Open(f.Item1, f.Item2); }, "\uE713", f.Item1);
+            one.Setting = f.Item1;
+            return one;
+        }).ToList();
+        if (rows.Count == 0) return;
+        Heading("Settings"); Add(rows);
+        area.Children.Add(Break());
+    }
+    FrameworkElement Break() { return new Border { Width = inner - 12, Height = 14 }; }   // what follows begins on a line of its own
 
     // ---- Files and folders by name. They come a moment after the rest, above what is always last. ----
 
@@ -492,7 +513,7 @@ class AppsWindow : Window
     void Take(FileSearch.Answer got)
     {
         // A shortcut on the desktop to an app that is shown already says nothing new.
-        var apps = new HashSet<string>(shown.Where(t => t.File == null).Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+        var apps = new HashSet<string>(shown.Where(t => t.File == null && t.Setting == null).Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
         List<FileSearch.Hit> now = got.Hits.Where(h => !FileSearch.Link(h) || !apps.Contains(FileSearch.Shown(h))).Take(FileSearch.Most).ToList();
         off = got.Off;
         bool same = now.Select(h => h.Path).SequenceEqual(files.Select(h => h.Path));
@@ -522,7 +543,7 @@ class AppsWindow : Window
             int at = area.Children.IndexOf(further[0].Box);
             fileParts.Add(Headline("Files", at == 0));
             fileParts.AddRange(rows.Select(t => t.Box));
-            fileParts.Add(new Border { Width = inner - 12, Height = 14 });   // what follows begins on a line of its own
+            fileParts.Add(Break());
             foreach (UIElement part in fileParts) area.Children.Insert(at++, part);
             shown.InsertRange(shown.IndexOf(further[0]), rows);
         }
@@ -535,7 +556,7 @@ class AppsWindow : Window
         string path = hit.Path, where = hit.Where ?? "";
         bool folder = hit.Folder, opens = FileSearch.Opens(hit);
         Action open = delegate { if (folder) Ui.OpenFolder(path); else Ui.Start(path); };
-        Tile one = MakeTile(FileSearch.Shown(hit), "", null, opens ? open : delegate { Ui.ShowInFolder(path); }, FileSearch.Glyph(hit), opens ? where : where == "" ? "A press shows where it is" : "A press shows it in " + where);
+        Tile one = MakeTile(FileSearch.Shown(hit), "", null, opens ? open : delegate { Ui.ShowInFolder(path); }, FileSearch.Glyph(hit), opens ? where : where == "" ? "A press shows where it is" : "A press shows it in " + where, true);
         one.File = path; one.Open = open; one.Box.ToolTip = FileKind.Shown(path);
         return one;
     }

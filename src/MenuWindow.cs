@@ -69,6 +69,8 @@ class MenuWindow : Window
     public IntPtr Handle;
     string usual;   // what stands at the bottom for the marked row
     readonly bool guide;
+    readonly TextBox find = Fields.Text("Find a setting");
+    static readonly string[] Begins = { "Home screen", "Apps", "System" };   // a little room above these parts the list in groups
     readonly StackPanel steps = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };   // the buttons of the guide
 
     static readonly string[,] Colors = { { "#ff9d4d", "Warm" }, { "#ffffff", "White" }, { "#ff3b30", "Red" }, { "#ff3ba7", "Pink" }, { "#a64dff", "Purple" }, { "#2f6bff", "Blue" }, { "#1fd6ff", "Cyan" }, { "#2fe06a", "Green" } };
@@ -87,7 +89,20 @@ class MenuWindow : Window
         under.Children.Add(hint); under.Children.Add(steps);
         DockPanel.SetDock(under, Dock.Bottom); DockPanel.SetDock(tabs, Dock.Left);
         scroll.Content = rows; Ui.Fade(scroll);
-        body.Children.Add(under); body.Children.Add(tabs); body.Children.Add(scroll);
+        body.Children.Add(under); body.Children.Add(tabs);
+        if (!guide)
+        {
+            Border field = Ui.Round(Fields.Frame(find), 14);
+            field.Margin = new Thickness(0, 0, 0, 16);
+            DockPanel.SetDock(field, Dock.Top); body.Children.Add(field);
+            find.TextChanged += delegate { row = 0; Rebuild(); scroll.ScrollToTop(); };
+            PreviewTextInput += delegate(object s, TextCompositionEventArgs e)   // typing searches, also without pressing the field first
+            {
+                if (find.IsKeyboardFocused || e.Text.Trim() == "" || char.IsControl(e.Text[0])) return;
+                e.Handled = true; find.Focus(); find.AppendText(e.Text); find.CaretIndex = find.Text.Length;
+            };
+        }
+        body.Children.Add(scroll);
         Content = Ui.Round(new Border { Padding = new Thickness(32), BorderThickness = new Thickness(1), BorderBrush = Ui.Fill(40), Background = Ui.Panel, Child = body }, 36);
 
         PreviewKeyDown += OnKey;
@@ -108,7 +123,7 @@ class MenuWindow : Window
         Closed += delegate { home.Lights.Changed -= live; home.Music.Changed -= live; Look.Changed -= place; home.Lights.Appeared -= appeared; };   // the guide is a new window each time
     }
 
-    // The guide shows the one in use and some that differ first. The rest is one press away.
+    // The one in use and a few more come first, so that the pictures do not hide the settings under them. The rest is one press away.
     readonly HashSet<string> whole = new HashSet<string>();
     List<Option> Few(string head, Option all, string what, int count, params string[] first)
     {
@@ -128,23 +143,23 @@ class MenuWindow : Window
         if (guide)
         {
             add("Style", "\uE771", () => new List<Option> { Under("Choose a style. Every part can be changed later.", Styles()) });
-            add("Theme", "\uE790", () => Few("Choose the colours.", Themes(), "themes", 10, "Midnight", "Black", "Ocean", "Forest", "Plum", "Sunset", "Pearl", "Sand", "Synthwave", "Coffee", "Arctic"));
-            add("Layout", "\uE80F", () => Few("Choose what the home screen shows. The one from your style is marked.", Layouts(), "layouts", 6, "Console", "Dashboard", "Minimal", "Focus", "Cinema", "Dock", "Magazine"));
+            add("Theme", "\uE790", () => Few("Choose the colours.", Themes(), "themes", 12, "Midnight", "Black", "Ocean", "Forest", "Plum", "Sunset", "Pearl", "Sand", "Synthwave", "Coffee", "Arctic", "Sakura"));
+            add("Layout", "\uE80F", () => Few("Choose what the home screen shows. The one from your style is marked.", Layouts(), "layouts", home.OtherScreens > 0 ? 6 : 9, "Console", "Dashboard", "Minimal", "Focus", "Cinema", "Dock", "Magazine", "Gallery", "Morning", "Corners"));
             add("Your apps", "\uE71D", () => new List<Option> { Look.On("row") ? Under("Choose the apps in the row.", RowApps()) : Under("Choose the apps on the bar.", BarApps()) });
             add("Ready", "\uE73E", LastSteps);
             return;
         }
-        if (home.Lights.Installed) add("Lights", "\uE706", LightOptions);
         add("Look", "\uE790", LookOptions);
         add("Text", "\uE8D2", TextOptions);
+        add("Wallpaper", "\uE771", WallpaperOptions);
         add("Home screen", "\uE80F", HomeOptions);
         add("Bar", "\uE75B", BarOptions);
         add("App menu", "\uE8FC", AppMenuOptions);
         add("Widgets", "\uE74C", WidgetOptions);
-        add("Wallpaper", "\uE771", WallpaperOptions);
+        add("Apps", "\uE71D", AppOptions);
+        if (home.Lights.Installed) add("Lights", "\uE706", LightOptions);
         add("Sound", "\uE767", SoundOptions);
         add("Monitor switch", "\uE7F4", MonitorOptions);
-        add("Apps", "\uE71D", AppOptions);
         add("System", "\uE770", SystemOptions);
         add("Power", "\uE7E8", PowerOptions);
         add("Help", "\uE897", delegate { var all = HelpOptions(); foreach (Option o in all) o.Name = Unbroken(o.Name.Replace("Ctrl+Alt+M", HomeWindow.MenuKey)); return all; });
@@ -188,14 +203,15 @@ class MenuWindow : Window
             if (section > 0) steps.Children.Add(TrayWindow.Chip("", "Back", false, delegate { Turn(-1); }));
             steps.Children.Add(TrayWindow.Chip("", section == sections.Count - 1 ? "Done" : "Next", true, delegate { Turn(1); }));
         }
-        double room = Math.Min(54, Math.Floor((High - 110) / sections.Count));   // lower when there are many
+        find.Text = "";
+        double room = Math.Min(54, Math.Floor((High - 110 - (guide ? 0 : Begins.Length * 12)) / sections.Count));   // lower when there are many
         for (int i = 0; i < sections.Count; i++)
         {
             int target = i;
             var line = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             line.Children.Add(new TextBlock { Text = sections[i].Item2, FontFamily = Ui.Icons, FontSize = 20, Width = 38, VerticalAlignment = VerticalAlignment.Center, Foreground = i == section ? Ui.Accent : Ui.Soft });
             line.Children.Add(new TextBlock { Text = sections[i].Item1, FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = i == section ? Ui.Fore : Ui.Soft, VerticalAlignment = VerticalAlignment.Center });
-            var tab = new PressBox { Width = 220, Height = room - (room < 54 ? 2 : 5), Padding = new Thickness(16, 0, 8, 0), Margin = new Thickness(0, 0, 0, room < 54 ? 2 : 5), Background = Ui.Fill((byte)(i == section ? 38 : 1)), Cursor = Cursors.Hand, Child = line };
+            var tab = new PressBox { Width = 220, Height = room - (room < 54 ? 2 : 5), Padding = new Thickness(16, 0, 8, 0), Margin = new Thickness(0, !guide && Begins.Contains(sections[i].Item1) ? 12 : 0, 0, room < 54 ? 2 : 5), Background = Ui.Fill((byte)(i == section ? 38 : 1)), Cursor = Cursors.Hand, Child = line };
             System.Windows.Automation.AutomationProperties.SetName(tab, sections[i].Item1);
             tab.MouseLeftButtonUp += delegate { Select(target); };
             tabs.Children.Add(Ui.Round(tab, 14));
@@ -224,7 +240,7 @@ class MenuWindow : Window
 
     void Rebuild()
     {
-        options = Filled(sections[section].Item3());
+        options = find.Text.Trim() != "" ? Found(find.Text.Trim()) : Filled(sections[section].Item3());
         rows.Children.Clear(); refresh.Clear(); lines.Clear(); dividers.Clear(); cells.Clear();
         StackPanel group = null;
         for (int i = 0; i < options.Count; i++)
@@ -304,7 +320,7 @@ class MenuWindow : Window
             int n = i;
             string what = o.Samples[i];
             var face = new Border { HorizontalAlignment = HorizontalAlignment.Center };
-            var name = new TextBlock { Text = what, FontSize = 14, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) };
+            var name = new TextBlock { Text = what, FontSize = guide ? 15 : 14, TextAlignment = TextAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 4, 0, 0) };
             var stack = new StackPanel(); stack.Children.Add(face); stack.Children.Add(name);
             var cell = new PressBox { Padding = new Thickness(4, 5, 4, 3), BorderThickness = new Thickness(2), Background = Ui.Fill(1), Cursor = Cursors.Hand, Child = stack };
             Ui.Round(cell, 14);
@@ -455,6 +471,11 @@ class MenuWindow : Window
     void OnKey(object sender, KeyEventArgs e)
     {
         e.Handled = true;
+        if (find.IsKeyboardFocused && (find.Text != "" ? e.Key != Key.Up && e.Key != Key.Down && e.Key != Key.Enter && e.Key != Key.Tab : e.Key == Key.Back))   // these are for the words in the field
+        {
+            if (e.Key == Key.Escape) find.Text = ""; else e.Handled = false;
+            return;
+        }
         if (e.Key == Key.Up) Move(-1);
         else if (e.Key == Key.Down) Move(1);
         else if (e.Key == Key.Left) Change(-1, e.IsRepeat);
@@ -485,7 +506,16 @@ class MenuWindow : Window
         hint.Text = can ? "The last change is undone" : "There is nothing to undo";
     }
 
-    // The settings whose name has what was typed, for the search in the app menu.
+    public void Type(string words) { find.Text = words; }
+
+    List<Option> Found(string query)
+    {
+        var list = Find(query).Select(f => new Option { Name = f.Item2, Value = () => f.Item1, Run = delegate { Open(f.Item1, f.Item2); } }).ToList();
+        if (list.Count == 0) list.Add(new Option { Name = "No setting has that in its name. Try another word.", Words = true });
+        return list;
+    }
+
+    // The settings whose name has what was typed, also for the search in the app menu.
     public List<Tuple<string, string>> Find(string query)
     {
         // Put together once in a while, and not for every letter.
@@ -724,18 +754,17 @@ class MenuWindow : Window
 
     List<Option> LookOptions()
     {
-        var list = new List<Option>
+        Option accent = Under("Colours", Choose("Accent colour", "accent", home.Lights.Installed ? Look.Accents : Look.Accents.Where(a => a != "Room lights").ToArray()));
+        var list = new List<Option>(Few("Styles: theme, layout, bar and app menu together", Styles(), "styles", 4, Look.Styles.Keys.ToArray()).Concat(Few("Theme", Themes(), "themes", 5, Look.Themes.Select(t => t.Name).ToArray())))
         {
-            Under("Styles: theme, layout, bar and app menu together", Styles()),
-            Under("Theme", Themes()),
-            Under("Colours", Choose("Accent colour", "accent", home.Lights.Installed ? Look.Accents : Look.Accents.Where(a => a != "Room lights").ToArray())),
+            accent,
             Choose("Cards", "cards", "Glass", "Clear", "Solid"),
             Choose("Corners", "corners", "Round", "Soft", "Square"),
             Choose("Other theme at night", "night", new[] { "Off" }.Concat(Look.Themes.Select(t => t.Name)).ToArray()),
             new Option { Name = "The night begins", Value = () => Look.Text("nightFrom") + ":00", Change = step => Look.Set("nightFrom", ((int.Parse(Look.Text("nightFrom")) - 17 + step + 7) % 7 + 17).ToString()) }
         };
         // Without KB.Setup there is no room light to follow, and the accent is the theme's or white.
-        if (!home.Lights.Installed) { Func<string> shown = list[2].Value; list[2].Value = () => shown() == "Room lights" ? "White" : shown(); }
+        if (!home.Lights.Installed) { Func<string> shown = accent.Value; accent.Value = () => shown() == "Room lights" ? "White" : shown(); }
         if (home.Lights.Installed) list.Add(Toggle("Same look in KB.Setup", () => Look.On("together"), on => { Look.Set("together", on); if (on) Do(home.Lights.Wear(true)); }));
         list.AddRange(Ways());
         list.Add(new Option { Head = "Saved looks", Name = "Save how it looks now", Run = delegate { string name = Look.SaveAs(); Rebuild(); hint.Text = "Saved as " + name; } });
@@ -777,10 +806,13 @@ class MenuWindow : Window
         };
     }
 
+    // The guide has one question at a time, so its pictures get the room that is left.
+    double Large(double size, double times = 1.21) { return guide ? size * times : size; }
+
     Option Styles()
     {
-        return new Option { Name = "Ready-made style", Samples = Look.Styles.Keys.ToArray(), Across = 4, Value = () => Look.Style, Shown = () => Dress() + Look.Theme.Name, Face = name => Fonts.Family(Look.On("layoutFonts") ? Look.FontOf(name) : Look.Text("font")),
-            Draw = name => Sample.OfStyle(Look.Styles[name], home, 152, 85.5), Pick = delegate(string name)
+        return new Option { Name = "Ready-made style", Samples = Look.Styles.Keys.ToArray(), Across = guide ? 3 : 4, Value = () => Look.Style, Shown = () => Dress() + Look.Theme.Name, Face = name => Fonts.Family(Look.On("layoutFonts") ? Look.FontOf(name) : Look.Text("font")),
+            Draw = name => Sample.OfStyle(Look.Styles[name], home, Large(152, 1.12), Large(85.5, 1.12)), Pick = delegate(string name)
             {
                 Look.Set(Look.WholeStyle(name));
                 // Without the row of apps they have to be found somewhere, so the bar starts with the same ones.
@@ -797,8 +829,8 @@ class MenuWindow : Window
 
     Option Themes()
     {
-        return new Option { Name = "Theme", Samples = Look.Themes.Select(t => t.Name).ToArray(), Across = 5, Value = () => Look.Text("theme"), Shown = () => Look.Text("accent") + Look.Text("corners") + Ui.Room,
-            Draw = name => Sample.OfTheme(name, 118, 66), Pick = name => Look.Set("theme", name) };
+        return new Option { Name = "Theme", Samples = Look.Themes.Select(t => t.Name).ToArray(), Across = guide ? 4 : 5, Value = () => Look.Text("theme"), Shown = () => Look.Text("accent") + Look.Text("corners") + Ui.Room,
+            Draw = name => Sample.OfTheme(name, guide ? 164 : 118, guide ? 91.7 : 66), Pick = name => Look.Set("theme", name) };
     }
 
     Option RowApps()
@@ -812,7 +844,7 @@ class MenuWindow : Window
     // Every app in the Start menu, with the chosen ones first.
     static Option Apps(string title, Func<string, bool> has, Action<string> pick)
     {
-        var all = AppEntry.StartMenuApps();
+        var all = AppEntry.StartMenuApps().Where(a => has(a.Key) || !AppEntry.Aside(a.Key, a.Value)).ToList();
         return new Option { Name = title, Samples = all.Select(a => a.Key).OrderBy(a => has(a) ? 0 : 1).ToArray(), Across = 6, Has = has,
             Shown = () => Look.Text("corners") + all.Count(a => File.Exists(AppEntry.IconFileOf(a.Value))),
             Pick = pick,
@@ -850,14 +882,14 @@ class MenuWindow : Window
     Option Layouts()
     {
         bool more = home.OtherScreens > 0;
-        return new Option { Name = "Ready-made layout", Samples = Look.Layouts.Keys.ToArray(), Across = more ? 3 : 4, Value = () => Look.Layout, Shown = Dress, Pick = name => Look.Set(Look.Whole(name)), Face = name => LayoutFont(name, 0),
+        return new Option { Name = "Ready-made layout", Samples = Look.Layouts.Keys.ToArray(), Across = (more ? 3 : 4) - (guide ? 1 : 0), Value = () => Look.Layout, Shown = Dress, Pick = name => Look.Set(Look.Whole(name)), Face = name => LayoutFont(name, 0),
             Draw = delegate(string name)
             {
-                if (!more) return Sample.OfHome(Look.Layouts[name], home, 152, 85.5, LayoutFont(name, 1));
+                if (!more) return Sample.OfHome(Look.Layouts[name], home, Large(152), Large(85.5), LayoutFont(name, 1));
                 var both = new StackPanel { Orientation = Orientation.Horizontal };
-                Sample second = Sample.OfSide(name, home, 78, 43.9, LayoutFont(name, 1));
+                Sample second = Sample.OfSide(name, home, Large(78, 1.7), Large(43.9, 1.7), LayoutFont(name, 1));
                 second.Margin = new Thickness(5, 0, 0, 0); second.VerticalAlignment = VerticalAlignment.Bottom;
-                both.Children.Add(Sample.OfHome(Look.Layouts[name], home, 112, 63, LayoutFont(name, 1))); both.Children.Add(second);
+                both.Children.Add(Sample.OfHome(Look.Layouts[name], home, Large(112, 1.7), Large(63, 1.7), LayoutFont(name, 1))); both.Children.Add(second);
                 return both;
             } };
     }
@@ -874,9 +906,9 @@ class MenuWindow : Window
         Option middle = Under("Your own layout", Choose("In the middle", "middle", "Games", "Widgets", HomeWindow.Anywhere, "Nothing"));
         Action<int> change = middle.Change;
         middle.Change = step => { change(step); Rebuild(); };   // what can be chosen for the widgets depends on it
-        var list = new List<Option>
+        List<Option> layouts = Few("Layout", Layouts(), "layouts", home.OtherScreens > 0 ? 6 : 8, names);
+        var list = new List<Option>(layouts)
         {
-            Under("Layout", Layouts()),
             middle,
             Choose("Place", "place", "Bottom", "Middle"),
             Choose("Side", "align", "Left", "Centre", "Right"),
@@ -892,7 +924,7 @@ class MenuWindow : Window
             new Option { Name = "Show it over your open windows", Value = () => "Windows+Ctrl+W", Run = delegate { Hide(); home.Lift(true); } },
             Choose("Widgets on the main screen", "strip", Look.Text("middle") == HomeWindow.Anywhere ? Look.Strips.Concat(Look.Pages).ToArray() : Look.Strips)
         };
-        list.InsertRange(1, Ways());
+        list.InsertRange(layouts.Count, Ways());
         if (home.OtherScreens > 0) list.Add(Under(home.OtherScreens == 1 ? "The second screen, with any layout" : "The other screens, with any layout", new Option { Name = "Second screen", Samples = names, Across = 5, Value = () => Look.Text("screens"), Shown = Dress, Draw = name => Sample.OfSide(name, home, 118, 66), Pick = name => Look.Set("screens", name) }));
         return list;
     }

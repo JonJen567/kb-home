@@ -33,7 +33,7 @@ class OpenWidget : Widget
     void Make(List<BarWindow.Running> all, int over)
     {
         list.Children.Clear(); titles.Clear();
-        if (all.Count == 0 && over == 0) list.Children.Add(Ui.Text("No program is open", 17, Ui.Soft));
+        if (all.Count == 0 && over == 0) list.Children.Add(Nothing("No program is open"));
         foreach (BarWindow.Running one in all)
         {
             IntPtr window = one.Window; string name = one.Title;

@@ -265,10 +265,11 @@ class BarWindow : Window
     public double ClearLeft { get { return Enabled && Edge == 0 ? Thick + Gap + 12 : 12; } }
     public double ClearRight { get { return Enabled && Edge == 2 ? Thick + Gap + 12 : 12; } }
     public bool Beside { get { return Enabled && Upright; } }
-    // What the bar takes from the screen all the time.
-    public double Foot { get { return Enabled && Always && Edge == 3 ? Thick + 2 * Gap : 0; } }
-    public double Flank { get { return Beside && Always ? Thick + 2 * Gap : 0; } }
-    public double Head { get { return LineHigh + (Enabled && Always && OnTop ? Thick + 2 * Gap : 0); } }
+    // What the bar takes from the page. Also when it only comes to a mouse at the edge: then it would lie over the buttons that stand there.
+    static bool Near { get { return When != "With the app menu"; } }
+    public double Foot { get { return Enabled && Near && Edge == 3 ? Thick + 2 * Gap : 0; } }
+    public double Flank { get { return Beside && Near ? Thick + 2 * Gap : 0; } }
+    public double Head { get { return LineHigh + (Enabled && Near && OnTop ? Thick + 2 * Gap : 0); } }
 
     // Puts the parts together the way they are chosen.
     void Build()
